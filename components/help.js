@@ -16,7 +16,7 @@ const HELP = {
   th: {
     title: "วิธีใช้งาน",
     eg: "เช่น",
-    alt: "วิธีใช้งาน: บันทึก -120 ข้าว / +500 เงินเดือน, ดูยอดด้วย sumall / sumbymonth, กดปุ่มบนการ์ดเพื่อเปลี่ยนหมวด แก้ไข ลบ",
+    alt: "วิธีใช้งาน: บันทึก -120 ข้าว / +500 เงินเดือน, ดูยอดด้วย วันนี้ / เดือนนี้ / sumall, กดปุ่มบนการ์ดเพื่อเปลี่ยนหมวด แก้ไข ลบ",
     cards: [
       { title: "✍️ บันทึกรายการ",
         rows: [
@@ -35,8 +35,10 @@ const HELP = {
           "🗑️ ลบ — มีให้ยืนยันก่อน",
         ] },
       { title: "📊 ดูยอด",
+        rows: [["วันนี้ · เมื่อวาน · เดือนนี้", "ยอดจ่าย รับ และหมวดที่ใช้มากที่สุดของกระเป๋าที่ใช้อยู่"]],
         note: "ดูเดือนอื่น: sumbynote -m 2026-10",
         buttons: [
+          { label: "ยอดวันนี้", text: "วันนี้" },
           { label: "ยอดรวมทั้งหมด", text: "sumall" },
           { label: "ยอดรายเดือน", text: "sumbymonth" },
           { label: "เฉลี่ยต่อวัน", text: "avgbymonth" },
@@ -99,7 +101,7 @@ const HELP = {
   en: {
     title: "How to use",
     eg: "e.g.",
-    alt: "How to use: record -120 lunch / +500 salary, check balances with sumall / sumbymonth, use the card buttons to change category, edit or delete",
+    alt: "How to use: record -120 lunch / +500 salary, check balances with today / month / sumall, use the card buttons to change category, edit or delete",
     cards: [
       { title: "✍️ Record",
         rows: [
@@ -118,8 +120,10 @@ const HELP = {
           "🗑️ Delete — asks to confirm",
         ] },
       { title: "📊 Balances",
+        rows: [["today · yesterday · month", "Spent, received and top categories of the current wallet"]],
         note: "Another month: sumbynote -m 2026-10",
         buttons: [
+          { label: "Today", text: "today" },
           { label: "Total balance", text: "sumall" },
           { label: "By month", text: "sumbymonth" },
           { label: "Daily average", text: "avgbymonth" },

@@ -5,6 +5,7 @@ const {
 } = require("../components/db");
 const apiKeyMiddleware = require("../apiKeyMiddleware");
 const oracledb = require("oracledb");
+const moment = require("moment-timezone");
 const { categorize, describe } = require("../components/categories");
 const { afterResponse } = require("../components/background");
 const { aiFill, aiSkipReason } = require("../components/aiFill");
@@ -72,7 +73,7 @@ module.exports = async (req, res) => {
       // The wallet must exist and not be in the trash (no orphan records)
       const w = await executeQuery(
         connection,
-        "SELECT 1 FROM wallet WHERE uname = :uname AND wallet_id = :wallet_id AND deleted_at IS NULL",
+        "SELECT timezone FROM wallet WHERE uname = :uname AND wallet_id = :wallet_id AND deleted_at IS NULL",
         { uname, wallet_id: Number(wallet_id) }
       );
       if (!w.rows.length) {
@@ -138,9 +139,12 @@ module.exports = async (req, res) => {
           data_tuple2
         );
 
-        // Crossed 80% of this category's budget, or went over it (null if not)
+        // Crossed 80% of this category's budget, or went over it, or started
+        // running ahead of the month ("fast", components/budget.js); null if not
+        const tz = w.rows[0][0] && moment.tz.zone(w.rows[0][0]) ? w.rows[0][0] : "Asia/Bangkok";
         const budget = await budgetAlert(connection, {
           uname, walletId: Number(wallet_id), category: cat.category, date, added: -parsedValue,
+          today: moment.tz(tz).format("YYYY-MM-DD"),
         });
 
         // Success response

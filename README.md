@@ -68,6 +68,7 @@ x-api-key: <API_KEY>
 | `POST` | `/api/monthly-summary` | body: optional `month`, `only`, `force`, `dry_run` | Push last month's summary to every user (see [Monthly summary](#monthly-summary)) |
 | `POST` | `/api/summarySetting` | body: `uname`, `on` (true/false), optional `kind` (`monthly` default \| `weekly` \| `remind` \| `nospend`) | Monthly summary, weekly summary or reminder on/off; `nospend` = "no spending today" (see [Reminders](#reminders-and-weekly-summary)) |
 | `POST` | `/api/recurring` | body: `action` (`list` \| `undo` \| `run`); `list`/`undo`: `uname` (+ `id` = record id for `undo`); `run`: optional `only`, `dry_run` | Recurring items: the bot's list, its "ยกเลิก" button, and the daily run (see [Recurring records](#recurring-records)) |
+| `POST` | `/api/period` | body: `uname`, `period` (`today` \| `yesterday` \| `month`) | Totals of the current wallet for the bot's `วันนี้` / `เมื่อวาน` / `เดือนนี้` (see [Today / yesterday / this month](#today--yesterday--this-month-bot)) |
 | `POST` | `/api/notify` | body: `job` (`remind` \| `weekly`), optional `only`, `force`, `dry_run` | Run the daily reminder or the weekly summary (cron) |
 | `GET` | `/api/ping` | – | Keep-warm check: runs `SELECT 1 FROM DUAL`, returns `db_ms` |
 | `GET` | `/api/admin-overview` | – | Admin site data (LINE ID token of an admin, see [Admin website](#admin-website)) |
@@ -317,7 +318,29 @@ notify in LINE, with a link to the "รายการประจำ" card (set
 
 The web app's budget card also shows "⚡ ใช้เร็วกว่ากำหนด" for the current month
 when the share of the budget used is at least 15 points ahead of the share of
-the month passed.
+the month passed. The bot's card after recording an expense (`/api/add`) shows
+the same rule as one line, "⚡ <category> ใช้เร็วกว่ากำหนด · ใช้ไป X% แต่เดือนผ่านไป Y%",
+only when that record makes the category cross into it (like the 80% and
+over-budget lines; when one of those is crossed it is shown instead). Current
+month only, in the wallet's time zone; `budget.level` is `"fast"` with `used`
+and `gone`.
+
+## Today / yesterday / this month (bot)
+
+Type `วันนี้` (`today`), `เมื่อวาน` (`yesterday`) or `เดือนนี้` (`month`,
+`this month`); `ยอดวันนี้` / `ยอดเมื่อวาน` / `ยอดเดือนนี้` work too. The bot
+replies (no push quota) with a card for the current wallet, in its own time zone
+(`components/period.js`, `POST /api/period`):
+
+- day: spent, received, net, the top 3 expense categories and the newest 5
+  records (time, note, amount), or "ยังไม่มีรายการ".
+- month: spent, received, net, last month's spending over the same days
+  (1–5 Nov when today is 5 Dec; capped at the month's end), the top 5 expense
+  categories with "งบ X%" where a budget is set, and the record count.
+
+The quick-reply buttons always include "📆 วันนี้" and "🗓️ เดือนนี้"; after one
+of these cards they are "📆 วันนี้", "⏪ เมื่อวาน", "🗓️ เดือนนี้" first. The help
+card "📊 ดูยอด" lists the commands. Tests: `~/devbox/period-test.js`.
 
 ## Recurring records
 

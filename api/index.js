@@ -33,6 +33,7 @@ const routes = new Map([
   ["me-wallets", require("../handlers/me-wallets")],
   ["monthly-summary", require("../handlers/monthly-summary")],
   ["notify", require("../handlers/notify")],
+  ["period", require("../handlers/period")],
   ["ping", require("../handlers/ping")],
   ["purge-wallets", require("../handlers/purge-wallets")],
   ["recurring", require("../handlers/recurring")],

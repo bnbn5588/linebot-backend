@@ -80,7 +80,17 @@ async function budgetAlert(connection, args) {
     return null;
   }
 }
-async function crossed(connection, { uname, walletId, category, date, added }) {
+// "fast" (only when `today` is given: the bot's /add): no 80% / over line was
+// crossed, but this record made the category's use run FAST_MARGIN points or
+// more ahead of the share of the month gone by — the same rule as the web
+// app's "⚡ ใช้เร็วกว่ากำหนด" (public/app.js fastLine). Current month only.
+const FAST_MARGIN = 15;
+function paceGap(spent, amount, day, daysInMonth) {
+  const used = Math.floor((spent / amount) * 100);
+  const gone = Math.round((day / daysInMonth) * 100);
+  return { used, gone, gap: used - gone };
+}
+async function crossed(connection, { uname, walletId, category, date, added, today }) {
   if (!(added > 0) || !isBudgetCategory(category)) return null;
   const month = String(date).slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) return null;
@@ -91,7 +101,16 @@ async function crossed(connection, { uname, walletId, category, date, added }) {
   let level = null;
   if (after > b.amount && before <= b.amount) level = "over";
   else if (after >= b.amount * NEAR && before < b.amount * NEAR) level = "near";
+  if (!level && today && String(today).slice(0, 7) === month && after <= b.amount) {
+    const day = Number(String(today).slice(8, 10));
+    const [y, m] = month.split("-").map(Number);
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const now = paceGap(after, b.amount, day, dim);
+    if (now.gap >= FAST_MARGIN && paceGap(before, b.amount, day, dim).gap < FAST_MARGIN) {
+      return { level: "fast", month, ...b, used: now.used, gone: now.gone };
+    }
+  }
   return level ? { level, month, ...b } : null;
 }
 
-module.exports = { getBudgets, setBudget, budgetAlert, isBudgetCategory, MAX_AMOUNT };
+module.exports = { getBudgets, setBudget, budgetAlert, isBudgetCategory, MAX_AMOUNT, FAST_MARGIN };
