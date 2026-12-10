@@ -90,15 +90,18 @@ async function monthly(c, t) {
 
 async function recurring(c, t) {
   const r = await executeQuery(c,
-    `SELECT r.uname, r.day_of_month, r.notify, r.paused, r.start_month, r.last_month
+    `SELECT r.uname, r.day_of_month, r.notify, r.paused, r.start_month, r.last_month, r.end_date
        FROM recurring r JOIN wallet w ON w.uname = r.uname AND w.wallet_id = r.wallet_id AND w.deleted_at IS NULL`, {});
   const month = t.format("YYYY-MM");
   const today = t.date(), dim = t.daysInMonth();
   const ran = after(t, plusGrace("07:00"));
-  const out = { items: r.rows.length, active: 0, paused: 0, notify: 0, users: new Set(), recorded: 0, due_left: 0, late: 0, pushes_left: new Set() };
-  for (const [uname, day, notify, paused, start, last] of r.rows) {
+  const out = { items: r.rows.length, active: 0, paused: 0, ended: 0, notify: 0, users: new Set(), recorded: 0, due_left: 0, late: 0, pushes_left: new Set() };
+  for (const [uname, day, notify, paused, start, last, end] of r.rows) {
     out.users.add(uname);
     if (paused) { out.paused++; continue; }
+    // ended: this month's due day is after end_date, so nothing is due (and
+    // nothing is late) from now on
+    if (end && last !== month && `${month}-${String(Math.min(day, dim)).padStart(2, "0")}` > end) { out.ended++; continue; }
     out.active++;
     if (notify) out.notify++;
     if (start > month) continue;

@@ -272,7 +272,7 @@
         mo ? cell(`${thMonth(mo.month)} · ส่ง ${num.format(mo.sent)} คน`, "ไม่ส่งถ้าเดือนนั้นไม่มีรายการ") : na(),
         mo, "คน"),
       row("🔁 รายการประจำ", "ทุกวัน 07:00",
-        rc ? cell(`${num.format(rc.active)} รายการ (${num.format(rc.users)} คน)`, `หยุด ${num.format(rc.paused)} · แจ้งใน LINE ${num.format(rc.notify)}`) : na(),
+        rc ? cell(`${num.format(rc.active)} รายการ (${num.format(rc.users)} คน)`, `หยุด ${num.format(rc.paused)}` + (rc.ended ? ` · สิ้นสุดแล้ว ${num.format(rc.ended)}` : "") + ` · แจ้งใน LINE ${num.format(rc.notify)}`) : na(),
         rc ? cell(`เดือนนี้บันทึกแล้ว ${num.format(rc.recorded)}`, `ยังไม่ถึงวัน ${num.format(rc.due_left)}`) : na(),
         rc, "รายการ"),
       row("🗑 ลบกระเป๋าถาวร", "ทุกวัน 03:30",

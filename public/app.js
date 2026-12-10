@@ -538,6 +538,7 @@
       if (e instanceof AuthError || !latest()) return;
       state.rec = null;
       $("recCount").textContent = "";
+      $("recNext").hidden = true;
       $("recList").replaceChildren(el("li", "empty", "โหลดรายการประจำไม่สำเร็จ"));
       return;
     } finally {
@@ -553,6 +554,40 @@
     return `${day} ${MONTHS_TH[m - 1]}` + (String(y) === thisYear ? "" : ` ${String((y + 543) % 100).padStart(2, "0")}`);
   }
 
+  // recurring due days, as components/recurring.js: day 29..31 in a shorter
+  // month = its last day
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const ymNext = (ym) => { const [y, m] = ym.split("-").map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad2(m + 1)}`; };
+  const dueOn = (ym, day) => { const [y, m] = ym.split("-").map(Number); return `${ym}-${pad2(Math.min(day, new Date(Date.UTC(y, m, 0)).getUTCDate()))}`; };
+  const firstDueFrom = (date, day) => { const d = dueOn(date.slice(0, 7), day); return d >= date ? d : dueOn(ymNext(date.slice(0, 7)), day); };
+  const daysFromTo = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+  const REC_BACK_MONTHS = 24;
+  function monthsBack(date, n) {
+    const [y, m, d] = date.split("-").map(Number);
+    const t = new Date(Date.UTC(y, m - 1 - n, 1));
+    const dim = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+    return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(Math.min(d, dim))}`;
+  }
+
+  // "ถัดไป: 🏠 ค่าเช่า −8,000 · 15 ธ.ค. (อีก 5 วัน)" above the list
+  function renderRecNext(items) {
+    const up = items.filter((x) => x.next_date).sort((a, b) => (a.next_date < b.next_date ? -1 : a.next_date > b.next_date ? 1 : 0));
+    $("recNext").hidden = !up.length;
+    if (!up.length) return;
+    const x = up[0];
+    const same = up.filter((y) => y.next_date === x.next_date).length - 1;
+    const n = daysFromTo(nowLocal(state.wallet.timezone).date, x.next_date);
+    const rel = n <= 0 ? "วันนี้" : n === 1 ? "พรุ่งนี้" : `อีก ${n} วัน`;
+    $("recNext").textContent = `ถัดไป: ${x.category.icon} ${x.note} ${money(x.exvalue, true)} · ${shortDate(x.next_date)} (${rel})`
+      + (same ? ` และอีก ${same} รายการวันเดียวกัน` : "");
+  }
+
+  function recWhen(x) {
+    if (x.paused) return "⏸ หยุดชั่วคราว";
+    if (x.ended) return "✅ สิ้นสุดแล้ว";
+    return `ครั้งถัดไป ${shortDate(x.next_date)}` + (x.end_date ? ` · ถึง ${shortDate(x.end_date)} (เหลือ ${x.remaining} ครั้ง)` : "");
+  }
+
   function renderRecurring() {
     const items = (state.rec && state.rec.items) || [];
     const limit = (state.rec && state.rec.limit) || 30;
@@ -560,16 +595,17 @@
     const full = items.length >= limit;
     $("recAdd").disabled = full;
     $("recAdd").textContent = full ? `ครบ ${limit} รายการแล้ว` : "＋ เพิ่มรายการประจำ";
+    renderRecNext(items);
     if (!items.length) {
       $("recList").replaceChildren(el("li", "empty", "ยังไม่มีรายการประจำ เช่น ค่าเช่า ค่าเน็ต เงินเดือน"));
       return;
     }
     $("recList").replaceChildren(...items.map((x) => {
-      const li = el("li", x.paused ? "paused" : "");
+      const li = el("li", x.paused || x.ended ? "paused" : "");
       const b = el("button");
       b.type = "button";
       b.setAttribute("aria-label", `แก้รายการประจำ ${x.note}`);
-      const when = `ทุกวันที่ ${x.day} · ` + (x.paused ? "⏸ หยุดชั่วคราว" : `ครั้งถัดไป ${shortDate(x.next_date)}`);
+      const when = `ทุกวันที่ ${x.day} · ${recWhen(x)}`;
       b.append(
         el("span", "note", `${x.category.icon} ${x.note}`),
         el("span", "amt", money(x.exvalue, true)),
@@ -585,6 +621,8 @@
   const recDlg = $("recEditor");
   let recEditing = null; // null = new item
   let recDeleteArmed = false;
+  let recStartInit = ""; // start shown when the editor opened (sent only when changed)
+  let recBackSeq = 0, recBackTimer = null;
   (function fillDays() {
     const sel = $("rDay");
     for (let d = 1; d <= 31; d++) {
@@ -613,6 +651,94 @@
   function recDayHint() {
     $("rDayHint").hidden = Number($("rDay").value) < 29;
   }
+  const recToday = () => nowLocal(state.wallet.timezone).date;
+  const recStartChanged = () => !recEditing || $("rStart").value !== recStartInit;
+
+  // "ครั้งแรก 15 ม.ค. · ไม่มีวันสิ้นสุด" / "รวม 12 ครั้ง (15 ม.ค. – 15 ธ.ค.)"
+  function recSpan() {
+    $("rEndField").hidden = !$("rHasEnd").checked;
+    const day = Number($("rDay").value), start = $("rStart").value, end = $("rEnd").value;
+    let t = "";
+    if (start) {
+      const first = firstDueFrom(start, day);
+      if (!$("rHasEnd").checked) t = `ครั้งแรก ${shortDate(first)} · ไม่มีวันสิ้นสุด`;
+      else if (!end) t = "เลือกวันสิ้นสุด";
+      else if (end < first) t = `วันสิ้นสุดอยู่ก่อนครั้งแรก (${shortDate(first)})`;
+      else {
+        let n = 0, last = first;
+        for (let ym = first.slice(0, 7); dueOn(ym, day) <= end; ym = ymNext(ym)) { n++; last = dueOn(ym, day); }
+        t = `รวม ${n} ครั้ง (${shortDate(first)} – ${shortDate(last)})`;
+      }
+    }
+    $("rSpan").textContent = t;
+    $("rSpan").hidden = !t;
+  }
+
+  // "บันทึกย้อนหลังให้ด้วย": due days from a start in the past up to today
+  // (new item, or the start moved), from GET me-recurring?backfill=1
+  function recBackTitle() {
+    const n = $("rBackList").querySelectorAll("input:checked:not(:disabled)").length;
+    $("rBackTitle").textContent = "บันทึกย้อนหลังให้ด้วย" + ($("rBackOn").checked ? ` · ${n} รายการ` : "");
+    $("rBackList").hidden = !$("rBackOn").checked;
+  }
+  function recBackMsg(msg) {
+    $("rBackMsg").textContent = msg;
+    $("rBackMsg").hidden = !msg;
+  }
+  function scheduleRecBack() {
+    clearTimeout(recBackTimer);
+    recBackTimer = setTimeout(loadRecBack, 300);
+  }
+  async function loadRecBack() {
+    const seq = ++recBackSeq;
+    const start = $("rStart").value;
+    const show = !!start && start < recToday() && recStartChanged();
+    $("rBack").hidden = !show;
+    if (!show) { $("rBackList").replaceChildren(); return; }
+    const sign = recDlg.querySelector("input[name=rSign]:checked").value;
+    const raw = $("rAmount").value.trim().replace(/^[+-]/, "");
+    const note = $("rNote").value.replace(/\s+/g, " ").trim();
+    if (!/^(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?$/.test(raw) || !(Number(raw.replace(/,/g, "")) > 0) || !note) {
+      $("rBackList").replaceChildren();
+      recBackMsg("ใส่จำนวนเงินและโน้ตก่อน แล้วจะเห็นวันที่ที่บันทึกย้อนหลังได้");
+      recBackTitle();
+      return;
+    }
+    if ($("rHasEnd").checked && $("rEnd").value && $("rEnd").value < start) { $("rBackList").replaceChildren(); recBackMsg(""); recBackTitle(); return; }
+    try {
+      const d = await api("me-recurring?" + q({
+        backfill: 1, wallet_id: state.wallet.wallet_id, id: recEditing ? recEditing.id : undefined, day: $("rDay").value,
+        start_date: start, end_date: $("rHasEnd").checked ? $("rEnd").value : "", note, exvalue: sign + raw,
+      }));
+      if (seq !== recBackSeq) return;
+      recBackMsg(d.dates.length ? "" : "ไม่มีวันที่ต้องบันทึกย้อนหลัง");
+      $("rBackList").replaceChildren(...d.dates.map((x) => {
+        const li = el("li");
+        const lab = el("label", "check");
+        const box = el("input");
+        box.type = "checkbox";
+        box.value = x.date;
+        box.checked = !x.recorded && !x.similar;
+        box.disabled = x.recorded;
+        box.addEventListener("change", recBackTitle);
+        lab.append(box, el("span", "", shortDate(x.date)), el("span", "amt", money(Number(sign + raw.replace(/,/g, "")), true)));
+        if (x.recorded) lab.append(el("span", "done", "🔁 บันทึกแล้ว"));
+        else if (x.similar) lab.append(el("span", "warn", `⚠️ เดือนนี้มี "${note}" ยอดเดียวกันอยู่แล้ว`));
+        li.append(lab);
+        return li;
+      }));
+      recBackTitle();
+    } catch (e) {
+      if (e instanceof AuthError || seq !== recBackSeq) return;
+      $("rBackList").replaceChildren();
+      recBackMsg(recErrText(e));
+      recBackTitle();
+    }
+  }
+  function recChanged() {
+    recSpan();
+    scheduleRecBack();
+  }
   function setRecError(msg) {
     $("recError").textContent = msg;
     $("recError").hidden = !msg;
@@ -636,11 +762,26 @@
     fillRecCategory(sign === "-" ? "expense" : "income", isNew ? "" : x.category.key, isNew);
     $("rDay").value = String(isNew ? Number(nowLocal(state.wallet.timezone).date.slice(8, 10)) : x.day);
     recDayHint();
+    const today = recToday();
+    recStartInit = isNew ? today : (x.start_date || x.first_date);
+    $("rStart").value = recStartInit;
+    $("rStart").min = monthsBack(today, REC_BACK_MONTHS);
+    $("rHasEnd").checked = !isNew && !!x.end_date;
+    $("rEnd").value = isNew ? "" : (x.end_date || "");
+    $("rBackOn").checked = true;
+    recSpan();
+    clearTimeout(recBackTimer);
+    recBackSeq++;
+    $("rBack").hidden = true;
+    $("rBackList").replaceChildren();
     $("rNotify").checked = isNew ? true : x.notify;
     $("rManage").hidden = isNew;
     if (!isNew) $("rPause").textContent = x.paused ? "▶️ เปิดต่อ" : "⏸ หยุดชั่วคราว";
     $("rNext").hidden = isNew;
-    if (!isNew) $("rNext").textContent = x.paused ? "หยุดชั่วคราวอยู่ จะไม่บันทึกจนกว่าจะเปิดต่อ" : `ครั้งถัดไป ${shortDate(x.next_date)}`;
+    if (!isNew) {
+      $("rNext").textContent = x.paused ? "หยุดชั่วคราวอยู่ จะไม่บันทึกจนกว่าจะเปิดต่อ"
+        : x.ended ? "✅ สิ้นสุดแล้ว เลื่อนวันสิ้นสุดออกไปถ้าจะบันทึกต่อ" : `ครั้งถัดไป ${shortDate(x.next_date)}`;
+    }
     armDelete(false);
     setRecError("");
     setRecBusy(false);
@@ -649,6 +790,8 @@
   }
   function closeRecEditor() {
     recEditing = null;
+    clearTimeout(recBackTimer);
+    recBackSeq++;
     if (recDlg.close) recDlg.close(); else recDlg.removeAttribute("open");
   }
   function recErrText(e) {
@@ -657,6 +800,10 @@
     if (/^Field 'note' is too long/.test(m)) return NOTE_TOO_LONG;
     if (/^Field 'note'/.test(m)) return "ใส่โน้ตก่อน";
     if (/^Field 'day'/.test(m)) return "เลือกวันที่ 1–31";
+    if (/^Field 'start_date' can be at most/.test(m)) return `วันเริ่มย้อนหลังได้ไม่เกิน ${REC_BACK_MONTHS} เดือน`;
+    if (/^Field 'end_date' must be on or after/.test(m)) return "วันสิ้นสุดต้องไม่ก่อนวันเริ่ม";
+    if (/^Field '(start|end)_date'/.test(m)) return "วันที่ไม่ถูกต้อง";
+    if (/^Field 'backfill'/.test(m)) return "วันที่ย้อนหลังเปลี่ยนไปแล้ว ลองเลือกใหม่อีกครั้ง";
     return errText(e, "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง");
   }
 
@@ -676,6 +823,17 @@
     const body = { exvalue: sign + raw, note, day: Number($("rDay").value), notify: $("rNotify").checked };
     const cat = $("rCategory").value;
     if (cat) body.category = cat;
+    const start = $("rStart").value, hasEnd = $("rHasEnd").checked, end = $("rEnd").value;
+    if (!start) { setRecError("เลือกวันเริ่ม"); $("rStart").focus(); return; }
+    if (start < $("rStart").min && recStartChanged()) { setRecError(`วันเริ่มย้อนหลังได้ไม่เกิน ${REC_BACK_MONTHS} เดือน`); $("rStart").focus(); return; }
+    if (hasEnd && !end) { setRecError("เลือกวันสิ้นสุด"); $("rEnd").focus(); return; }
+    if (hasEnd && end < start) { setRecError("วันสิ้นสุดต้องไม่ก่อนวันเริ่ม"); $("rEnd").focus(); return; }
+    if (recStartChanged()) body.start_date = start;
+    body.end_date = hasEnd ? end : null;
+    if (!$("rBack").hidden && $("rBackOn").checked) {
+      const dates = [...$("rBackList").querySelectorAll("input:checked:not(:disabled)")].map((b) => b.value);
+      if (dates.length) body.backfill = dates;
+    }
     const editing = recEditing;
     setRecBusy(true);
     try {
@@ -683,8 +841,11 @@
         ? await api("me-recurring", { method: "PUT", body: { id: editing.id, ...body } })
         : await api("me-recurring", { method: "POST", body: { wallet_id: state.wallet.wallet_id, ...body } });
       closeRecEditor();
-      showToast(`${editing ? "บันทึก" : "เพิ่ม"}รายการประจำแล้ว` + (r.paused ? "" : ` · ครั้งถัดไป ${shortDate(r.next_date)}`));
-      await loadRecurring();
+      showToast(`${editing ? "บันทึก" : "เพิ่ม"}รายการประจำแล้ว`
+        + (r.backfilled ? ` · บันทึกย้อนหลัง ${r.backfilled} รายการ` : "")
+        + (r.paused ? "" : r.ended ? " · สิ้นสุดแล้ว" : ` · ครั้งถัดไป ${shortDate(r.next_date)}`));
+      if (r.backfilled) await loadAll(); // the records changed too
+      else await loadRecurring();
     } catch (e) {
       if (!(e instanceof AuthError)) setRecError(recErrText(e));
       setRecBusy(false);
@@ -698,7 +859,7 @@
     try {
       const r = await api("me-recurring", { method: "PUT", body: { id: x.id, paused: !x.paused } });
       closeRecEditor();
-      showToast(r.paused ? `หยุด ${x.note} ไว้ก่อนแล้ว` : `เปิด ${x.note} ต่อแล้ว · ครั้งถัดไป ${shortDate(r.next_date)}`);
+      showToast(r.paused ? `หยุด ${x.note} ไว้ก่อนแล้ว` : `เปิด ${x.note} ต่อแล้ว` + (r.next_date ? ` · ครั้งถัดไป ${shortDate(r.next_date)}` : " · สิ้นสุดแล้ว"));
       await loadRecurring();
     } catch (e) {
       if (!(e instanceof AuthError)) setRecError(recErrText(e));
@@ -2423,7 +2584,11 @@
   $("rCancel").addEventListener("click", closeRecEditor);
   $("rPause").addEventListener("click", toggleRecPause);
   $("rDelete").addEventListener("click", deleteRec);
-  $("rDay").addEventListener("change", recDayHint);
+  $("rDay").addEventListener("change", () => { recDayHint(); recChanged(); });
+  for (const id of ["rStart", "rEnd"]) $(id).addEventListener("change", recChanged);
+  $("rHasEnd").addEventListener("change", () => { recChanged(); if ($("rHasEnd").checked && !$("rEnd").value) $("rEnd").focus(); });
+  for (const id of ["rAmount", "rNote"]) $(id).addEventListener("input", () => { if (!$("rBack").hidden) scheduleRecBack(); });
+  $("rBackOn").addEventListener("change", recBackTitle);
   const rNoteSug = noteSuggest($("rNote"), {
     kind: () => (recDlg.querySelector("input[name=rSign]:checked").value === "-" ? "expense" : "income"),
     onPick: (n) => useLastCategory($("rCategory"), n),
@@ -2432,6 +2597,7 @@
     r.addEventListener("change", (e) => {
       if (e.target.checked) fillRecCategory(e.target.value === "-" ? "expense" : "income", $("rCategory").value, !recEditing);
       rNoteSug.refresh();
+      if (!$("rBack").hidden) scheduleRecBack();
     });
   }
 

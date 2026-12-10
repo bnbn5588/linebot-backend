@@ -18,12 +18,21 @@ const { quotaOk } = require("./notify");
 //
 // Days are the wallet's own calendar. Day 29..31 in a shorter month = its
 // last day. A missed run (server down) is caught up on the next day of the
-// same month; months are never back-filled.
+// same month; the daily run never back-fills months.
+//
+// Start and end (migration 012, both optional, YYYY-MM-DD): the first record
+// is the first due day on or after start_date; no record after end_date. Due
+// days between start_date and today can be recorded once, when the item is
+// added or its start moved earlier, by listing them in "backfill" (the web
+// asks which ones: pastDue() / backfillPreview()). Those records are silent
+// (no LINE message, no budget warning) and carry recurring_id like the rest.
 
 const MAX_PER_WALLET = 30;
 const RUN_TIME = "07:00:00";
 const UNDO_DAYS = 7;
 const NOTE_MAX_BYTES = 250;
+const BACKFILL_MONTHS = 24; // start_date at most this far back
+const LAST_DATE = "2099-12-31";
 
 const zoneOr = (tz) => (tz && moment.tz.zone(tz) ? tz : "Asia/Bangkok");
 const todayIn = (tz, now = new Date()) => moment.tz(now, zoneOr(tz)).format("YYYY-MM-DD");
@@ -39,13 +48,58 @@ function firstMonth(today, day) {
   return Number(today.slice(8, 10)) < dueDay(ym, day) ? ym : nextMonth(ym);
 }
 
-// YYYY-MM-DD of the next record, or null when paused.
-function nextDue(item, today) {
-  if (item.paused) return null;
+const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && moment.utc(s, "YYYY-MM-DD", true).isValid();
+// first month whose due day is on or after `date`
+function monthFrom(date, day) {
+  const ym = date.slice(0, 7);
+  return Number(date.slice(8, 10)) <= dueDay(ym, day) ? ym : nextMonth(ym);
+}
+// START_MONTH for an item set today: never before firstMonth() (the run does
+// not go back), never before the chosen start.
+function startMonthFor(today, day, startDate) {
+  const m = firstMonth(today, day);
+  if (!startDate) return m;
+  const s = monthFrom(startDate, day);
+  return s > m ? s : m;
+}
+
+// YYYY-MM-DD the next record would be on, ignoring pause and end.
+function nextRun(item, today) {
   let ym = today.slice(0, 7);
   if (item.last_month && item.last_month >= ym) ym = nextMonth(item.last_month);
   if (item.start_month > ym) ym = item.start_month;
   return dueDate(ym, item.day_of_month);
+}
+// true when no record is left before end_date
+const isEnded = (item, today) => !!item.end_date && nextRun(item, today) > item.end_date;
+
+// YYYY-MM-DD of the next record, or null when paused or ended.
+function nextDue(item, today) {
+  if (item.paused || isEnded(item, today)) return null;
+  return nextRun(item, today);
+}
+
+// Records still to come up to end_date (null when there is no end).
+function remaining(item, today) {
+  if (!item.end_date) return null;
+  if (item.paused || isEnded(item, today)) return 0;
+  let n = 0;
+  for (let ym = nextRun(item, today).slice(0, 7); dueDate(ym, item.day_of_month) <= item.end_date; ym = nextMonth(ym)) n++;
+  return n;
+}
+
+// Due days from start_date up to today that the daily run will not record
+// (months before START_MONTH, up to end_date), oldest first, at most
+// BACKFILL_MONTHS of them.
+function pastDue(item, today) {
+  if (!item.start_date) return [];
+  const out = [];
+  for (let ym = monthFrom(item.start_date, item.day_of_month); ym < item.start_month; ym = nextMonth(ym)) {
+    const d = dueDate(ym, item.day_of_month);
+    if (d > today || (item.end_date && d > item.end_date)) break;
+    out.push(d);
+  }
+  return out.slice(-BACKFILL_MONTHS);
 }
 
 // Month to record today (YYYY-MM) or null.
@@ -55,17 +109,25 @@ function dueMonth(item, today) {
   if (item.start_month > ym) return null;
   if (item.last_month && item.last_month >= ym) return null;
   if (Number(today.slice(8, 10)) < dueDay(ym, item.day_of_month)) return null;
+  if (item.end_date && dueDate(ym, item.day_of_month) > item.end_date) return null;
   return ym;
 }
 
-const COLS = "rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month";
-function fromRow([rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month]) {
-  return { rec_id, exvalue, note, category, day_of_month, notify: notify === 1, paused: paused === 1, start_month, last_month };
+const COLS = "rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date";
+const NCOLS = COLS.split(", ").length;
+function fromRow([rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date]) {
+  return {
+    rec_id, exvalue, note, category, day_of_month, notify: notify === 1, paused: paused === 1, start_month, last_month,
+    start_date: start_date || null, end_date: end_date || null,
+  };
 }
+// first_date: the first record the daily run makes (or made) on its own
 function publicItem(x, today) {
   return {
     id: x.rec_id, exvalue: x.exvalue, note: x.note, category: describe(x.category, x.exvalue),
     day: x.day_of_month, notify: x.notify, paused: x.paused, next_date: nextDue(x, today),
+    start_date: x.start_date, end_date: x.end_date, first_date: dueDate(x.start_month, x.day_of_month),
+    ended: isEnded(x, today), remaining: remaining(x, today),
   };
 }
 
@@ -89,7 +151,7 @@ async function getItem(connection, uname, id) {
     { uname, id }
   );
   if (!r.rows.length) return null;
-  return { ...fromRow(r.rows[0]), wallet_id: r.rows[0][9], timezone: r.rows[0][10] };
+  return { ...fromRow(r.rows[0]), wallet_id: r.rows[0][NCOLS], timezone: r.rows[0][NCOLS + 1] };
 }
 
 // Checks a create / edit body. Returns { error } or the clean fields.
@@ -127,7 +189,111 @@ function readItem(body, partial = false) {
       out[k] = body[k];
     }
   }
+  for (const k of ["start_date", "end_date"]) {
+    if (!has(k)) continue;
+    if (body[k] === null || body[k] === "") out[k] = null;
+    else if (!isDate(body[k]) || body[k] > LAST_DATE) return { error: `Field '${k}' must be a date (YYYY-MM-DD).` };
+    else out[k] = body[k];
+  }
+  if (has("backfill")) {
+    const b = body.backfill;
+    if (!Array.isArray(b) || b.length > BACKFILL_MONTHS || !b.every(isDate)) {
+      return { error: `Field 'backfill' must be a list of at most ${BACKFILL_MONTHS} dates.` };
+    }
+    out.backfill = [...new Set(b)].sort();
+  }
   return out;
+}
+
+// start_date (when set now) at most BACKFILL_MONTHS back; end on or after start.
+function checkDates(startDate, endDate, today, startChanged) {
+  const oldest = moment.utc(today).subtract(BACKFILL_MONTHS, "months").format("YYYY-MM-DD");
+  if (startChanged && startDate && startDate < oldest) {
+    return { error: `Field 'start_date' can be at most ${BACKFILL_MONTHS} months back.` };
+  }
+  if (startDate && endDate && endDate < startDate) return { error: "Field 'end_date' must be on or after 'start_date'." };
+  return null;
+}
+
+// Months (YYYY-MM) of [from, to] that already have a record of item `id`, and
+// those with a record the user typed with the same note and amount.
+async function monthsWithRecords(connection, uname, walletId, id, note, value, from, to) {
+  const r = await executeQuery(
+    connection,
+    `SELECT TO_CHAR(fulldate, 'YYYY-MM'), MAX(CASE WHEN recurring_id = :id THEN 1 ELSE 0 END)
+       FROM expense
+      WHERE uname = :uname AND wallet_id = :wallet_id
+        AND fulldate >= TO_DATE(:f, 'YYYY-MM') AND fulldate < ADD_MONTHS(TO_DATE(:t, 'YYYY-MM'), 1)
+        AND (recurring_id = :id OR (recurring_id IS NULL AND LOWER(note) = LOWER(:note) AND exvalue = :value))
+      GROUP BY TO_CHAR(fulldate, 'YYYY-MM')`,
+    { id: id || -1, uname, wallet_id: walletId, f: from.slice(0, 7), t: to.slice(0, 7), note, value }
+  );
+  const recorded = new Set(), similar = new Set();
+  for (const [ym, own] of r.rows) (own ? recorded : similar).add(ym);
+  return { recorded, similar };
+}
+
+// Past due days to offer: [{ date, recorded, similar }] (recorded = already
+// has a record of this item; similar = the user typed one like it that month).
+async function pastDueInfo(connection, uname, walletId, item, today) {
+  const dates = pastDue(item, today);
+  if (!dates.length) return [];
+  const m = await monthsWithRecords(connection, uname, walletId, item.rec_id, item.note, item.exvalue, dates[0], dates[dates.length - 1]);
+  return dates.map((date) => ({ date, recorded: m.recorded.has(date.slice(0, 7)), similar: m.similar.has(date.slice(0, 7)) }));
+}
+
+// The dates of `want` that may be back-filled, or { error }.
+async function checkBackfill(connection, uname, walletId, item, today, want) {
+  if (!want || !want.length) return [];
+  const info = new Map((await pastDueInfo(connection, uname, walletId, item, today)).map((x) => [x.date, x]));
+  for (const d of want) {
+    const x = info.get(d);
+    if (!x) return { error: `Field 'backfill': ${d} is not a past due day of this item.` };
+    if (x.recorded) return { error: `Field 'backfill': ${d} is already recorded.` };
+  }
+  return want;
+}
+
+// Silent records for the back-filled dates (07:00 wallet time). Commits.
+async function addBackfill(connection, uname, walletId, item, dates) {
+  const category = item.category && isValidFor(item.category, item.exvalue) ? item.category : (await categorize(connection, uname, item.note, item.exvalue)).category;
+  try {
+    for (const date of dates) {
+      await executeQuery(
+        connection,
+        `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id)
+         VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id)`,
+        { uname, exvalue: item.exvalue, d: `${date} ${RUN_TIME}`, note: item.note, wallet_id: walletId, category, rec_id: item.rec_id },
+        { autoCommit: false }
+      );
+    }
+    await connection.commit();
+  } catch (e) {
+    try { await connection.rollback(); } catch { /* ignore */ }
+    throw e;
+  }
+  return dates.length;
+}
+
+// Web preview for the "บันทึกย้อนหลัง" list: the item as it would be saved.
+// q: { id?, day, start_date, end_date, note, exvalue }. Returns { dates } or { error }.
+async function backfillPreview(connection, uname, wallet, q) {
+  const today = todayIn(wallet.timezone);
+  let old = null;
+  if (q.id !== undefined) {
+    old = await getItem(connection, uname, Number(q.id));
+    if (!old) return { error: "NOT_FOUND" };
+  }
+  const f = readItem({ day: q.day, start_date: q.start_date || null, end_date: q.end_date || null, note: q.note, exvalue: q.exvalue });
+  if (f.error) return f;
+  const startChanged = !old || f.start_date !== old.start_date;
+  const bad = checkDates(f.start_date, f.end_date, today, startChanged);
+  if (bad) return bad;
+  const item = {
+    rec_id: old ? old.rec_id : null, note: f.note, exvalue: f.exvalue, day_of_month: f.day,
+    start_date: f.start_date, end_date: f.end_date, start_month: startMonthFor(today, f.day, f.start_date),
+  };
+  return { dates: await pastDueInfo(connection, uname, old ? old.wallet_id : wallet.wallet_id, item, today), max: BACKFILL_MONTHS };
 }
 
 // The category to store: the one chosen (must fit the sign), or what the
@@ -147,6 +313,15 @@ async function createItem(connection, uname, wallet, body) {
   const c = await pickCategory(connection, uname, f.note, f.exvalue, f.category);
   if (c.error) return c;
   const today = todayIn(wallet.timezone);
+  const bad = checkDates(f.start_date, f.end_date, today, true);
+  if (bad) return bad;
+  const startMonth = startMonthFor(today, f.day, f.start_date || null);
+  const draft = {
+    rec_id: null, note: c.note, exvalue: f.exvalue, day_of_month: f.day, start_date: f.start_date || null,
+    end_date: f.end_date || null, start_month: startMonth,
+  };
+  const backfill = await checkBackfill(connection, uname, wallet.wallet_id, draft, today, f.backfill);
+  if (backfill.error) return backfill;
   const opts = { autoCommit: false };
   // Lock the wallet row until the insert commits: two adds at the same moment
   // (separate lambdas) count one after the other and never pass the limit.
@@ -170,12 +345,12 @@ async function createItem(connection, uname, wallet, body) {
   // moment clash on the primary key, so try again once.
   const insert = () => executeQuery(
     connection,
-    `INSERT INTO recurring (rec_id, uname, wallet_id, exvalue, note, category, day_of_month, notify, start_month)
-     VALUES ((SELECT NVL(MAX(rec_id), 0) + 1 FROM recurring), :uname, :wallet_id, :exvalue, :note, :category, :day, :notify, :start_month)
+    `INSERT INTO recurring (rec_id, uname, wallet_id, exvalue, note, category, day_of_month, notify, start_month, start_date, end_date)
+     VALUES ((SELECT NVL(MAX(rec_id), 0) + 1 FROM recurring), :uname, :wallet_id, :exvalue, :note, :category, :day, :notify, :start_month, :start_date, :end_date)
      RETURNING rec_id INTO :id`,
     {
       uname, wallet_id: wallet.wallet_id, exvalue: f.exvalue, note: c.note, category: c.category, day: f.day,
-      notify: f.notify === false ? 0 : 1, start_month: firstMonth(today, f.day),
+      notify: f.notify === false ? 0 : 1, start_month: startMonth, start_date: draft.start_date, end_date: draft.end_date,
       id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
     },
     opts
@@ -194,12 +369,14 @@ async function createItem(connection, uname, wallet, body) {
     throw e;
   }
   const item = await getItem(connection, uname, r.outBinds.id[0]);
-  return { item: publicItem(item, today) };
+  const backfilled = backfill.length ? await addBackfill(connection, uname, wallet.wallet_id, item, backfill) : 0;
+  return { item: { ...publicItem(item, today), backfilled } };
 }
 
-// Edit any of exvalue, note, category, day, notify, paused. A new day or a
-// resume starts again from firstMonth(); last_month still stops a second
-// record in a month already recorded.
+// Edit any of exvalue, note, category, day, notify, paused, start_date,
+// end_date (+ backfill). A new day, start or a resume starts again from
+// startMonthFor(); last_month still stops a second record in a month already
+// recorded.
 async function updateItem(connection, uname, id, body) {
   const old = await getItem(connection, uname, id);
   if (!old) return { error: "NOT_FOUND" };
@@ -219,19 +396,30 @@ async function updateItem(connection, uname, id, body) {
   const day = f.day ?? old.day_of_month;
   const paused = f.paused ?? old.paused;
   const today = todayIn(old.timezone);
+  const startDate = f.start_date !== undefined ? f.start_date : old.start_date;
+  const endDate = f.end_date !== undefined ? f.end_date : old.end_date;
+  const startChanged = startDate !== old.start_date;
+  const bad = checkDates(startDate, endDate, today, startChanged);
+  if (bad) return bad;
   let start = old.start_month;
-  if (day !== old.day_of_month || (old.paused && !paused)) start = firstMonth(today, day);
+  if (day !== old.day_of_month || (old.paused && !paused) || startChanged) start = startMonthFor(today, day, startDate);
+  const draft = { ...old, note, exvalue: value, category, day_of_month: day, start_date: startDate, end_date: endDate, start_month: start };
+  const backfill = await checkBackfill(connection, uname, old.wallet_id, draft, today, f.backfill);
+  if (backfill.error) return backfill;
   await executeQuery(
     connection,
     `UPDATE recurring SET exvalue = :exvalue, note = :note, category = :category, day_of_month = :day,
-            notify = :notify, paused = :paused, start_month = :start_month, updated_at = SYSDATE
+            notify = :notify, paused = :paused, start_month = :start_month, start_date = :start_date,
+            end_date = :end_date, updated_at = SYSDATE
       WHERE uname = :uname AND rec_id = :id`,
     {
       exvalue: value, note, category, day, notify: (f.notify ?? old.notify) ? 1 : 0, paused: paused ? 1 : 0,
-      start_month: start, uname, id,
+      start_month: start, start_date: startDate, end_date: endDate, uname, id,
     }
   );
-  return { item: publicItem(await getItem(connection, uname, id), today) };
+  const item = await getItem(connection, uname, id);
+  const backfilled = backfill.length ? await addBackfill(connection, uname, old.wallet_id, item, backfill) : 0;
+  return { item: { ...publicItem(item, today), backfilled } };
 }
 
 async function deleteItem(connection, uname, id) {
@@ -334,7 +522,7 @@ async function runDue(connection, { only = null, dryRun = false, now = new Date(
   const tell = new Map(); // uname -> [record]
   for (const row of r.rows) {
     const x = fromRow(row);
-    const [uname, walletId, walletName, tz] = row.slice(9);
+    const [uname, walletId, walletName, tz] = row.slice(NCOLS);
     const ym = dueMonth(x, todayIn(tz, now));
     if (!ym) continue;
     out.due++;
@@ -403,6 +591,7 @@ async function runDue(connection, { only = null, dryRun = false, now = new Date(
 }
 
 module.exports = {
-  listItems, createItem, updateItem, deleteItem, undoRecord, runDue, runMessage,
+  listItems, createItem, updateItem, deleteItem, undoRecord, runDue, runMessage, backfillPreview,
   firstMonth, nextDue, dueMonth, dueDate, labelClip, MAX_PER_WALLET, UNDO_DAYS,
+  startMonthFor, pastDue, remaining, isEnded, BACKFILL_MONTHS,
 };

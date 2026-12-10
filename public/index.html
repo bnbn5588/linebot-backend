@@ -130,6 +130,7 @@
 
       <section class="card" id="recCard">
         <div class="card-head"><h2>รายการประจำ</h2><span class="muted" id="recCount"></span></div>
+        <p class="rec-next" id="recNext" hidden></p>
         <ul class="tx rec" id="recList"></ul>
         <button type="button" class="btn wide" id="recAdd" aria-haspopup="dialog">＋ เพิ่มรายการประจำ</button>
         <p class="muted budget-help" id="recHelp">บันทึกให้อัตโนมัติตอน 7 โมงเช้า (เวลาไทย) ของวันที่ตั้งไว้ เดือนละครั้ง และแจ้งใน LINE พร้อมปุ่มยกเลิก</p>
@@ -221,6 +222,20 @@
         <select id="rDay"></select>
       </label>
       <p class="muted rec-hint" id="rDayHint" hidden>เดือนที่ไม่มีวันนี้ จะบันทึกในวันสุดท้ายของเดือน</p>
+      <label class="field">เริ่มวันที่
+        <input type="date" id="rStart" required>
+      </label>
+      <label class="check"><input type="checkbox" id="rHasEnd"> มีวันสิ้นสุด</label>
+      <label class="field" id="rEndField" hidden>สิ้นสุดวันที่
+        <input type="date" id="rEnd">
+      </label>
+      <p class="muted rec-hint" id="rSpan"></p>
+      <div class="rec-back" id="rBack" hidden>
+        <label class="check"><input type="checkbox" id="rBackOn" checked> <span id="rBackTitle">บันทึกย้อนหลังให้ด้วย</span></label>
+        <p class="muted rec-hint" id="rBackMsg" hidden></p>
+        <ul class="rec-back-list" id="rBackList"></ul>
+        <p class="muted rec-hint">รายการย้อนหลังบันทึกเวลา 07:00 ของแต่ละวัน ไม่แจ้งใน LINE</p>
+      </div>
       <label class="check"><input type="checkbox" id="rNotify" checked> แจ้งใน LINE เมื่อบันทึก</label>
       <p class="muted rec-hint" id="rNext" hidden></p>
       <div class="rec-manage" id="rManage">

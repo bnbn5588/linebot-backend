@@ -95,9 +95,10 @@ their own records. `API_KEY` must never be put in the web page.
 | `DELETE` | `/api/me-transactions` | `id` | Delete a record |
 | `GET` | `/api/me-notify` | – | Notification switches of the signed-in user: `remind`, `remind_paused`, `weekly`, `monthly` (see [Reminders](#reminders-and-weekly-summary)) |
 | `PUT` | `/api/me-notify` | body: `kind` (`remind` \| `weekly` \| `monthly`), `on` (true/false) | Turn one on/off (same columns as the bot commands); returns all switches |
-| `GET` | `/api/me-recurring` | `wallet_id` | Recurring items of the wallet (`id`, `exvalue`, `note`, `category`, `day`, `notify`, `paused`, `next_date`) and `limit` |
-| `POST` | `/api/me-recurring` | body: `wallet_id`, `exvalue`, `note`, `day` (1–31), optional `category`, `notify` | Add a recurring item (no category: picked from the note) |
-| `PUT` | `/api/me-recurring` | body: `id` and any of `exvalue`, `note`, `day`, `category`, `notify`, `paused` | Edit, pause or resume |
+| `GET` | `/api/me-recurring` | `wallet_id` | Recurring items of the wallet (`id`, `exvalue`, `note`, `category`, `day`, `notify`, `paused`, `next_date`, `start_date`, `end_date`, `first_date`, `ended`, `remaining`) and `limit` |
+| `GET` | `/api/me-recurring?backfill=1` | `wallet_id`, optional `id`, `day`, `start_date`, optional `end_date`, `note`, `exvalue` | Past due days that can be back-filled: `dates` [{`date`, `recorded`, `similar`}], `max` |
+| `POST` | `/api/me-recurring` | body: `wallet_id`, `exvalue`, `note`, `day` (1–31), optional `category`, `notify`, `start_date`, `end_date`, `backfill` (dates) | Add a recurring item (no category: picked from the note); returns `backfilled` |
+| `PUT` | `/api/me-recurring` | body: `id` and any of `exvalue`, `note`, `day`, `category`, `notify`, `paused`, `start_date`, `end_date` (`null` = none), `backfill` | Edit, pause or resume; returns `backfilled` |
 | `DELETE` | `/api/me-recurring` | `id` | Delete the item (records already made stay) |
 | `GET` | `/api/me-wallets` | – | Wallets with record count and balance, plus `trash` (each with `purge_on`, `days_left`) and `trash_days` |
 | `PUT` | `/api/me-wallets` | body: `wallet_id`, `wallet_name` or `restore: true` | Rename a wallet or restore it from the trash |
@@ -360,9 +361,25 @@ lists the current wallet's items.
   (`RECURRING.last_month`), dated on its day at 07:00 wallet time (or the
   current time when it is not 07:00 there yet, so never in the future), with
   `EXPENSE.recurring_id` set. A missed day is caught up the next day in the same
-  month; earlier months are never back-filled.
+  month; the run never back-fills earlier months.
 - A new item, a resumed one or one moved to another day starts this month if
   its day is still ahead, otherwise next month.
+- Start and end dates (migration 012, `RECURRING.start_date` / `end_date`,
+  both optional): the first record is the first due day on or after the start,
+  and none is made for a due day after the end (the item then shows
+  "✅ สิ้นสุดแล้ว" and the admin card counts it as ended, not late). The list
+  gives `next_date`, `first_date`, `ended` and `remaining` (records left up to
+  the end).
+- Back-fill (e.g. insurance paid for months but never recorded): when the start
+  is in the past (at most 24 months back), the editor lists the due days from
+  the start up to today (`GET /api/me-recurring?backfill=1`). A month that
+  already has a record the user typed with the same note and amount is
+  marked ⚠️ and left unticked; one this item already recorded cannot be picked.
+  The ticked dates go in `backfill` on add / edit and are recorded once, at
+  07:00 on each date, with `recurring_id`, without a LINE message or budget
+  warning.
+- The web card and the bot's "ประจำ" start with the soonest record:
+  "ถัดไป: … · 15 ธ.ค. (อีก 5 วัน)".
 - Items with notify on are listed in one LINE message per user, with budget
   warnings and a "ยกเลิก" button per record (valid 7 days; it deletes only
   records the run made). LINE allows 13 buttons: the first 12 records get one
