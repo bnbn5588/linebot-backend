@@ -654,24 +654,41 @@
   const recToday = () => nowLocal(state.wallet.timezone).date;
   const recStartChanged = () => !recEditing || $("rStart").value !== recStartInit;
 
-  // "ครั้งแรก 15 ม.ค. · ไม่มีวันสิ้นสุด" / "รวม 12 ครั้ง (15 ม.ค. – 15 ธ.ค.)"
+  // The next record the 07:00 run makes, as the server will save it: never
+  // today or earlier (a due day on/before today is the back-fill box's job),
+  // never before the start. An edit that keeps day and start keeps its date.
+  function recAutoNext() {
+    const day = Number($("rDay").value), start = $("rStart").value;
+    const x = recEditing;
+    if (x && !recStartChanged() && day === x.day && (x.next_date || x.ended)) return x.next_date || dueOn(ymNext(recToday().slice(0, 7)), day);
+    const today = recToday();
+    const thisMonth = dueOn(today.slice(0, 7), day);
+    const run = thisMonth > today ? thisMonth : dueOn(ymNext(today.slice(0, 7)), day);
+    const fromStart = firstDueFrom(start, day);
+    return fromStart > run ? fromStart : run;
+  }
+
+  // "บันทึกอัตโนมัติครั้งถัดไป 15 ม.ค. · ไม่มีวันสิ้นสุด" / "… · อีก 12 ครั้ง ถึง 15 ธ.ค."
   function recSpan() {
     $("rEndField").hidden = !$("rHasEnd").checked;
     const day = Number($("rDay").value), start = $("rStart").value, end = $("rEnd").value;
     let t = "";
     if (start) {
-      const first = firstDueFrom(start, day);
-      if (!$("rHasEnd").checked) t = `ครั้งแรก ${shortDate(first)} · ไม่มีวันสิ้นสุด`;
+      const first = recAutoNext();
+      if (!$("rHasEnd").checked) t = `บันทึกอัตโนมัติครั้งถัดไป ${shortDate(first)} · ไม่มีวันสิ้นสุด`;
       else if (!end) t = "เลือกวันสิ้นสุด";
-      else if (end < first) t = `วันสิ้นสุดอยู่ก่อนครั้งแรก (${shortDate(first)})`;
+      else if (end < first) t = `สิ้นสุดก่อนครั้งถัดไป (${shortDate(first)}) จะไม่บันทึกอัตโนมัติอีก`;
       else {
         let n = 0, last = first;
         for (let ym = first.slice(0, 7); dueOn(ym, day) <= end; ym = ymNext(ym)) { n++; last = dueOn(ym, day); }
-        t = `รวม ${n} ครั้ง (${shortDate(first)} – ${shortDate(last)})`;
+        t = `บันทึกอัตโนมัติอีก ${n} ครั้ง (${shortDate(first)} – ${shortDate(last)})`;
       }
     }
     $("rSpan").textContent = t;
     $("rSpan").hidden = !t;
+    // the 24-month limit is for a start set now: an old item keeps saving
+    if (recStartChanged()) $("rStart").min = monthsBack(recToday(), REC_BACK_MONTHS);
+    else $("rStart").removeAttribute("min");
   }
 
   // "บันทึกย้อนหลังให้ด้วย": due days from a start in the past up to today
@@ -692,7 +709,10 @@
   async function loadRecBack() {
     const seq = ++recBackSeq;
     const start = $("rStart").value;
-    const show = !!start && start < recToday() && recStartChanged();
+    const today = recToday();
+    // start today: only when today is the due day (its record can be added)
+    const isToday = start === today;
+    const show = !!start && recStartChanged() && (start < today || (isToday && dueOn(today.slice(0, 7), Number($("rDay").value)) === today));
     $("rBack").hidden = !show;
     if (!show) { $("rBackList").replaceChildren(); return; }
     const sign = recDlg.querySelector("input[name=rSign]:checked").value;
@@ -700,6 +720,7 @@
     const note = $("rNote").value.replace(/\s+/g, " ").trim();
     if (!/^(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?$/.test(raw) || !(Number(raw.replace(/,/g, "")) > 0) || !note) {
       $("rBackList").replaceChildren();
+      if (isToday) { $("rBack").hidden = true; return; } // no hint for the usual new item
       recBackMsg("ใส่จำนวนเงินและโน้ตก่อน แล้วจะเห็นวันที่ที่บันทึกย้อนหลังได้");
       recBackTitle();
       return;
@@ -711,6 +732,8 @@
         start_date: start, end_date: $("rHasEnd").checked ? $("rEnd").value : "", note, exvalue: sign + raw,
       }));
       if (seq !== recBackSeq) return;
+      // start today: the box only offers today's record (when today is the day)
+      if (isToday && !d.dates.length) { $("rBack").hidden = true; $("rBackList").replaceChildren(); return; }
       recBackMsg(d.dates.length ? "" : "ไม่มีวันที่ต้องบันทึกย้อนหลัง");
       $("rBackList").replaceChildren(...d.dates.map((x) => {
         const li = el("li");
@@ -718,10 +741,10 @@
         const box = el("input");
         box.type = "checkbox";
         box.value = x.date;
-        box.checked = !x.recorded && !x.similar;
+        box.checked = !x.recorded && !x.similar && x.date !== today; // today's: only when asked
         box.disabled = x.recorded;
         box.addEventListener("change", recBackTitle);
-        lab.append(box, el("span", "", shortDate(x.date)), el("span", "amt", money(Number(sign + raw.replace(/,/g, "")), true)));
+        lab.append(box, el("span", "", shortDate(x.date) + (x.date === today ? " (วันนี้)" : "")), el("span", "amt", money(Number(sign + raw.replace(/,/g, "")), true)));
         if (x.recorded) lab.append(el("span", "done", "🔁 บันทึกแล้ว"));
         else if (x.similar) lab.append(el("span", "warn", `⚠️ เดือนนี้มี "${note}" ยอดเดียวกันอยู่แล้ว`));
         li.append(lab);
@@ -765,7 +788,6 @@
     const today = recToday();
     recStartInit = isNew ? today : (x.start_date || x.first_date);
     $("rStart").value = recStartInit;
-    $("rStart").min = monthsBack(today, REC_BACK_MONTHS);
     $("rHasEnd").checked = !isNew && !!x.end_date;
     $("rEnd").value = isNew ? "" : (x.end_date || "");
     $("rBackOn").checked = true;
@@ -825,7 +847,7 @@
     if (cat) body.category = cat;
     const start = $("rStart").value, hasEnd = $("rHasEnd").checked, end = $("rEnd").value;
     if (!start) { setRecError("เลือกวันเริ่ม"); $("rStart").focus(); return; }
-    if (start < $("rStart").min && recStartChanged()) { setRecError(`วันเริ่มย้อนหลังได้ไม่เกิน ${REC_BACK_MONTHS} เดือน`); $("rStart").focus(); return; }
+    if (recStartChanged() && start < monthsBack(recToday(), REC_BACK_MONTHS)) { setRecError(`วันเริ่มย้อนหลังได้ไม่เกิน ${REC_BACK_MONTHS} เดือน`); $("rStart").focus(); return; }
     if (hasEnd && !end) { setRecError("เลือกวันสิ้นสุด"); $("rEnd").focus(); return; }
     if (hasEnd && end < start) { setRecError("วันสิ้นสุดต้องไม่ก่อนวันเริ่ม"); $("rEnd").focus(); return; }
     if (recStartChanged()) body.start_date = start;
