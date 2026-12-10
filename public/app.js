@@ -2609,7 +2609,11 @@
   $("rDay").addEventListener("change", () => { recDayHint(); recChanged(); });
   for (const id of ["rStart", "rEnd"]) $(id).addEventListener("change", recChanged);
   $("rHasEnd").addEventListener("change", () => { recChanged(); if ($("rHasEnd").checked && !$("rEnd").value) $("rEnd").focus(); });
-  for (const id of ["rAmount", "rNote"]) $(id).addEventListener("input", () => { if (!$("rBack").hidden) scheduleRecBack(); });
+  // amount / note change the list (similar months) and, for a start of today,
+  // whether the box shows at all
+  for (const id of ["rAmount", "rNote"]) {
+    $(id).addEventListener("input", () => { if (!$("rBack").hidden || ($("rStart").value === recToday() && recStartChanged())) scheduleRecBack(); });
+  }
   $("rBackOn").addEventListener("change", recBackTitle);
   const rNoteSug = noteSuggest($("rNote"), {
     kind: () => (recDlg.querySelector("input[name=rSign]:checked").value === "-" ? "expense" : "income"),
