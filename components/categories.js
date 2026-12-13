@@ -47,7 +47,7 @@ const CATEGORIES = [
     keywords: ["ค่าห้อง", "ค่าเช่า", "เช่าห้อง", "ค่าบ้าน", "ผ่อนบ้าน", "คอนโด", "ค่าน้ำ", "ค่าไฟ", "ค่าเน็ต", "อินเทอร์เน็ต", "เน็ตบ้าน", "ค่าโทรศัพท์", "ค่าส่วนกลาง", "ค่าโทร", "เติมเงิน", "เติมเงินมือถือ", "เติมเงินโทรศัพท์",
       "rent", "electric", "electricity", "water bill", "internet", "wifi", "ais", "true", "dtac", "3bb", "condo", "mortgage", "utility", "utilities", "dorm", "dormitory", "ac fee", "air con", "aircon", "mattress", "sim card", "chunghwa", "chunghua", "telecom", "monthly fee", "telephone bill", "phone bill", "ture", "chung hua", "chunghwa telecom"] },
   { key: "health", kind: "expense", label: "สุขภาพ", icon: "💊", aliases: ["health", "สุขภาพ", "หมอ"],
-    keywords: ["ยา", "หมอ", "โรงพยาบาล", "คลินิก", "ทำฟัน", "หมอฟัน", "ตรวจสุขภาพ", "ฟิตเนส", "ยิม", "นวด", "ประกันสุขภาพ", "วิตามิน", "ตัดผม",
+    keywords: ["ยา", "หมอ", "โรงพยาบาล", "คลินิก", "ทำฟัน", "หมอฟัน", "ตรวจสุขภาพ", "ฟิตเนส", "ยิม", "นวด", "วิตามิน", "ตัดผม",
       "hospital", "clinic", "doctor", "dentist", "medicine", "medical", "nhi", "pharmacy", "gym", "fitness", "massage", "vitamin", "boots", "watsons", "bandage", "protein", "swimming", "barber", "haircut", "hair cut", "dental", "dental cleaning", "ponstan", "mask", "masks", "tester kit", "test kit"] },
   { key: "entertainment", kind: "expense", label: "บันเทิง", icon: "🎬", aliases: ["entertainment", "fun", "บันเทิง"],
     keywords: ["หนัง", "ดูหนัง", "คอนเสิร์ต", "เกม", "เกมส์", "เติมเงินเกม", "เที่ยว", "ปาร์ตี้", "คาราโอเกะ", "สมาชิก", "หวย", "ลอตเตอรี่",
@@ -61,6 +61,9 @@ const CATEGORIES = [
     places: ["ร้านสะดวกซื้อ", "ซุปเปอร์", "ตลาด", "全聯", "全联", "萊爾富", "全家",
       "7-11", "7-eleven", "seven", "711", "lotus", "big c", "bigc", "tops", "makro", "family mart", "familymart", "familiymart", "lawson", "villa", "gourmet", "supermarket",
       "hi-life", "hilife", "hi life", "ok mart", "poya", "px mart", "pxmart", "px store", "carrefour", "carefour", "costco", "watsons"] },
+  { key: "insurance", kind: "expense", label: "ประกัน", icon: "🛡️", aliases: ["insurance", "ประกัน"],
+    keywords: ["ประกัน", "ประกันชีวิต", "ประกันสุขภาพ", "ประกันรถ", "ประกันภัย", "ประกันสังคม", "เบี้ยประกัน", "พ.ร.บ.", "พรบ", "保險",
+      "insurance", "aia", "fwd", "allianz", "axa", "prudential"] },
   { key: "other_expense", kind: "expense", label: "รายจ่ายอื่นๆ", icon: "📦", aliases: ["other", "อื่นๆ", "อื่น"], keywords: [] },
 
   // ---- income

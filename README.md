@@ -202,6 +202,11 @@ Google Cloud, OCI and LINE consoles.
   a row on the admin site makes it `admin`, `history` = seeded from existing
   records). Only new records are affected; `scripts/backfill-categories.js`
   also uses the table.
+- Categories and their keywords are listed in `CATEGORIES`
+  (`components/categories.js`); the web app, bot, budgets and AI all read
+  that list. Expense: อาหาร, เครื่องดื่ม/กาแฟ, เดินทาง, ช้อปปิ้ง, ที่พัก/ค่าน้ำไฟ,
+  สุขภาพ, บันเทิง, การศึกษา, ของใช้ในบ้าน, 🛡️ ประกัน (`insurance`: ประกัน*,
+  พ.ร.บ., insurance, AIA, FWD…; `#ประกัน`), รายจ่ายอื่นๆ.
 - Try a note (`/api/admin-category-guess`, card "ลองเดาหมวด" on the admin site):
   runs the same steps as a real add (`explain()` in `components/categories.js`)
   without saving anything, and shows every step — including the keyword that
