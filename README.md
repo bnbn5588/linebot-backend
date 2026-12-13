@@ -376,13 +376,15 @@ lists the current wallet's items.
   gives `next_date`, `first_date`, `ended` and `remaining` (records left up to
   the end).
 - Back-fill (e.g. insurance paid for months but never recorded): when the start
-  is in the past (at most 24 months back), the editor lists the due days from
-  the start up to today (`GET /api/me-recurring?backfill=1`). A month that
+  is in the past (at most 120 months back, `BACKFILL_MONTHS`), the editor lists
+  the due days from the start up to today (`GET /api/me-recurring?backfill=1`);
+  a list over more than one year has a "ปี 25xx · เลือกทั้งปี" row above each
+  year's months (ticked / half-ticked from its months). A month that
   already has a record the user typed with the same note and amount is
   marked ⚠️ and left unticked; one this item already recorded cannot be picked.
   The ticked dates go in `backfill` on add / edit and are recorded once, at
   07:00 on each date, with `recurring_id`, without a LINE message or budget
-  warning.
+  warning (one batched insert).
 - The web card and the bot's "ประจำ" start with the soonest record:
   "ถัดไป: … · 15 ธ.ค. (อีก 5 วัน)".
 - Items with notify on are listed in one LINE message per user, with budget

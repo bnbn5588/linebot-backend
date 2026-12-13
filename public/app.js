@@ -561,7 +561,7 @@
   const dueOn = (ym, day) => { const [y, m] = ym.split("-").map(Number); return `${ym}-${pad2(Math.min(day, new Date(Date.UTC(y, m, 0)).getUTCDate()))}`; };
   const firstDueFrom = (date, day) => { const d = dueOn(date.slice(0, 7), day); return d >= date ? d : dueOn(ymNext(date.slice(0, 7)), day); };
   const daysFromTo = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
-  const REC_BACK_MONTHS = 24;
+  const REC_BACK_MONTHS = 120;
   function monthsBack(date, n) {
     const [y, m, d] = date.split("-").map(Number);
     const t = new Date(Date.UTC(y, m - 1 - n, 1));
@@ -694,9 +694,17 @@
   // "บันทึกย้อนหลังให้ด้วย": due days from a start in the past up to today
   // (new item, or the start moved), from GET me-recurring?backfill=1
   function recBackTitle() {
-    const n = $("rBackList").querySelectorAll("input:checked:not(:disabled)").length;
+    const n = $("rBackList").querySelectorAll("input[data-d]:checked:not(:disabled)").length;
     $("rBackTitle").textContent = "บันทึกย้อนหลังให้ด้วย" + ($("rBackOn").checked ? ` · ${n} รายการ` : "");
     $("rBackList").hidden = !$("rBackOn").checked;
+    // "ทั้งปี" boxes: ticked when every open month of the year is, half when some
+    for (const y of $("rBackList").querySelectorAll("input[data-y]")) {
+      const open = [...$("rBackList").querySelectorAll(`input[data-d^="${y.dataset.y}-"]:not(:disabled)`)];
+      const on = open.filter((b) => b.checked).length;
+      y.checked = open.length > 0 && on === open.length;
+      y.indeterminate = on > 0 && on < open.length;
+      y.disabled = !open.length;
+    }
   }
   function recBackMsg(msg) {
     $("rBackMsg").textContent = msg;
@@ -735,27 +743,51 @@
       // start today: the box only offers today's record (when today is the day)
       if (isToday && !d.dates.length) { $("rBack").hidden = true; $("rBackList").replaceChildren(); return; }
       recBackMsg(d.dates.length ? "" : "ไม่มีวันที่ต้องบันทึกย้อนหลัง");
-      $("rBackList").replaceChildren(...d.dates.map((x) => {
-        const li = el("li");
-        const lab = el("label", "check");
-        const box = el("input");
-        box.type = "checkbox";
-        box.value = x.date;
-        box.checked = !x.recorded && !x.similar && x.date !== today; // today's: only when asked
-        box.disabled = x.recorded;
-        box.addEventListener("change", recBackTitle);
-        lab.append(box, el("span", "", shortDate(x.date) + (x.date === today ? " (วันนี้)" : "")), el("span", "amt", money(Number(sign + raw.replace(/,/g, "")), true)));
-        if (x.recorded) lab.append(el("span", "done", "🔁 บันทึกแล้ว"));
-        else if (x.similar) lab.append(el("span", "warn", `⚠️ เดือนนี้มี "${note}" ยอดเดียวกันอยู่แล้ว`));
-        li.append(lab);
-        return li;
-      }));
+      // more than one year: a "ทั้งปี" row above each year's months
+      const years = new Set(d.dates.map((x) => x.date.slice(0, 4)));
+      const rows = [];
+      d.dates.forEach((x, i) => {
+        const y = x.date.slice(0, 4);
+        if (years.size > 1 && (i === 0 || d.dates[i - 1].date.slice(0, 4) !== y)) rows.push(recBackYear(y, d.dates.filter((z) => z.date.startsWith(y + "-")).length));
+        rows.push(recBackRow(x));
+      });
+      $("rBackList").replaceChildren(...rows);
       recBackTitle();
     } catch (e) {
       if (e instanceof AuthError || seq !== recBackSeq) return;
       $("rBackList").replaceChildren();
       recBackMsg(recErrText(e));
       recBackTitle();
+    }
+    function recBackYear(y, n) {
+      const li = el("li", "rec-back-year");
+      const lab = el("label", "check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.dataset.y = y;
+      box.addEventListener("change", () => {
+        for (const b of $("rBackList").querySelectorAll(`input[data-d^="${y}-"]:not(:disabled)`)) b.checked = box.checked;
+        recBackTitle();
+      });
+      lab.append(box, el("span", "", `ปี ${Number(y) + 543} · เลือกทั้งปี`), el("span", "amt", `${n} เดือน`));
+      li.append(lab);
+      return li;
+    }
+    function recBackRow(x) {
+      const li = el("li");
+      const lab = el("label", "check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.value = x.date;
+      box.dataset.d = x.date;
+      box.checked = !x.recorded && !x.similar && x.date !== today; // today's: only when asked
+      box.disabled = x.recorded;
+      box.addEventListener("change", recBackTitle);
+      lab.append(box, el("span", "", shortDate(x.date) + (x.date === today ? " (วันนี้)" : "")), el("span", "amt", money(Number(sign + raw.replace(/,/g, "")), true)));
+      if (x.recorded) lab.append(el("span", "done", "🔁 บันทึกแล้ว"));
+      else if (x.similar) lab.append(el("span", "warn", `⚠️ เดือนนี้มี "${note}" ยอดเดียวกันอยู่แล้ว`));
+      li.append(lab);
+      return li;
     }
   }
   function recChanged() {
@@ -853,7 +885,7 @@
     if (recStartChanged()) body.start_date = start;
     body.end_date = hasEnd ? end : null;
     if (!$("rBack").hidden && $("rBackOn").checked) {
-      const dates = [...$("rBackList").querySelectorAll("input:checked:not(:disabled)")].map((b) => b.value);
+      const dates = [...$("rBackList").querySelectorAll("input[data-d]:checked:not(:disabled)")].map((b) => b.value);
       if (dates.length) body.backfill = dates;
     }
     const editing = recEditing;

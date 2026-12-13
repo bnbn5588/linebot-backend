@@ -31,7 +31,7 @@ const MAX_PER_WALLET = 30;
 const RUN_TIME = "07:00:00";
 const UNDO_DAYS = 7;
 const NOTE_MAX_BYTES = 250;
-const BACKFILL_MONTHS = 24; // start_date at most this far back
+const BACKFILL_MONTHS = 120; // start_date at most this far back
 const LAST_DATE = "2099-12-31";
 
 const zoneOr = (tz) => (tz && moment.tz.zone(tz) ? tz : "Asia/Bangkok");
@@ -258,15 +258,13 @@ async function checkBackfill(connection, uname, walletId, item, today, want) {
 async function addBackfill(connection, uname, walletId, item, dates) {
   const category = item.category && isValidFor(item.category, item.exvalue) ? item.category : (await categorize(connection, uname, item.note, item.exvalue)).category;
   try {
-    for (const date of dates) {
-      await executeQuery(
-        connection,
-        `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id)
-         VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id)`,
-        { uname, exvalue: item.exvalue, d: `${date} ${RUN_TIME}`, note: item.note, wallet_id: walletId, category, rec_id: item.rec_id },
-        { autoCommit: false }
-      );
-    }
+    // one round trip for up to BACKFILL_MONTHS rows
+    await connection.executeMany(
+      `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id)
+       VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id)`,
+      dates.map((date) => ({ uname, exvalue: item.exvalue, d: `${date} ${RUN_TIME}`, note: item.note, wallet_id: walletId, category, rec_id: item.rec_id })),
+      { autoCommit: false }
+    );
     await connection.commit();
   } catch (e) {
     try { await connection.rollback(); } catch { /* ignore */ }
