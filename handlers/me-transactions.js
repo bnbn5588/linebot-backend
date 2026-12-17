@@ -12,16 +12,19 @@ const oracledb = require("oracledb");
 const { afterResponse } = require("../components/background");
 const { aiFill, aiSkipReason } = require("../components/aiFill");
 const { budgetAlert } = require("../components/budget");
+const { readTag, extractAtTag } = require("../components/tags");
 
 // /api/me-transactions — the signed-in user's records.
 //   GET    ?wallet_id=&month=YYYY-MM&q=text&limit=50&offset=0   list (newest first)
-//          &type=income|expense&category=<key>&note=<by-note key, exact>
+//          &type=income|expense&category=<key>&note=<by-note key, exact>&tag=<name>
 //          &sort=new|old|amount_desc|amount_asc (default new)
 //          (no month + note or q: first page also has by_month [{ month, count, total }];
 //           with a month: first page also has by_day [{ day: YYYY-MM-DD, count, total }])
-//   POST   body { wallet_id, exvalue, targetdate: "YYYY-MM-DD HH:MM:SS", detail, category? }   add
-//          (no category: picked like the bot's add — #tag > memory > shared > keyword, AI after)
-//   PUT    body { id, exvalue, targetdate: "YYYY-MM-DD HH:MM:SS", detail, category? }   edit
+//   POST   body { wallet_id, exvalue, targetdate: "YYYY-MM-DD HH:MM:SS", detail, category?, tag? }   add
+//          (no category: picked like the bot's add — #tag > memory > shared > keyword, AI after;
+//           no tag field: an "@name" in detail is the tag, as in the bot)
+//   PUT    body { id, exvalue, targetdate: "YYYY-MM-DD HH:MM:SS", detail, category?, tag? }   edit
+//          (tag absent: kept; null or "": removed)
 //   DELETE ?id=   delete
 // Every statement is scoped by uname from the verified LINE token, so a user
 // can only see or change their own records.
@@ -33,8 +36,8 @@ function badRequest(res, message) {
 }
 
 async function list(req, res, connection, uname) {
-  const { wallet_id, month, q, type, category, id, note } = req.query;
-  const f = buildTxFilter({ month, type, category, note, q });
+  const { wallet_id, month, q, type, category, id, note, tag } = req.query;
+  const f = buildTxFilter({ month, type, category, note, q, tag });
   if (f.error) return badRequest(res, f.error);
   const order = txOrder(req.query.sort);
   if (!order) return badRequest(res, "Parameter 'sort' must be new, old, amount_desc or amount_asc.");
@@ -58,7 +61,7 @@ async function list(req, res, connection, uname) {
 
   const result = await executeQuery(
     connection,
-    `SELECT trans_id, exvalue, TO_CHAR(fulldate, 'YYYY-MM-DD HH24:MI:SS'), note, category, recurring_id
+    `SELECT trans_id, exvalue, TO_CHAR(fulldate, 'YYYY-MM-DD HH24:MI:SS'), note, category, recurring_id, tag
        FROM expense
       WHERE uname = :uname AND wallet_id = :wallet_id${filters}
       ORDER BY ${order}
@@ -69,7 +72,7 @@ async function list(req, res, connection, uname) {
   // All months with a note or search: totals per month (first page only),
   // for the month headers and the "N รายการ ใน M เดือน" line.
   let byMonth;
-  if (!month && offset === 0 && ((typeof note === "string" && note.trim()) || (q && q.trim()))) {
+  if (!month && offset === 0 && ((typeof note === "string" && note.trim()) || (q && q.trim()) || f.binds.tag)) {
     const { offset: _o, fetch: _f, ...sumBinds } = binds;
     const m = await executeQuery(
       connection,
@@ -101,7 +104,7 @@ async function list(req, res, connection, uname) {
     status: "success",
     data: {
       wallet,
-      transactions: rows.map((r) => ({ id: r[0], exvalue: r[1], datetime: r[2], note: r[3], category: describe(r[4], r[1]), ...(r[5] ? { recurring: true } : {}) })),
+      transactions: rows.map((r) => ({ id: r[0], exvalue: r[1], datetime: r[2], note: r[3], category: describe(r[4], r[1]), tag: r[6] || null, ...(r[5] ? { recurring: true } : {}) })),
       has_more: result.rows.length > limit,
       offset,
       limit,
@@ -139,6 +142,11 @@ async function create(req, res, connection, uname) {
   const r = readRecord(body);
   if (r.error) return badRequest(res, r.error);
   const { value } = r;
+  const t = readTag(body);
+  if (t.error) return badRequest(res, t.error);
+  // no tag field: "@name" in the note is the tag (as in the bot)
+  const at = t.tag === undefined ? extractAtTag(r.note) : { note: r.note, tag: t.tag };
+  r.note = at.note;
   const wallet = await resolveWallet(connection, uname, wallet_id === undefined || wallet_id === null || wallet_id === "" ? undefined : String(wallet_id));
   if (!wallet) {
     return res.status(404).json({ status: "error", message: "Wallet not found" });
@@ -159,11 +167,11 @@ async function create(req, res, connection, uname) {
 
   const ins = await executeQuery(
     connection,
-    `INSERT INTO expense(uname, exvalue, fulldate, note, wallet_id, category)
-     VALUES (:uname, :exvalue, TO_DATE(:targetdate, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category)
+    `INSERT INTO expense(uname, exvalue, fulldate, note, wallet_id, category, tag)
+     VALUES (:uname, :exvalue, TO_DATE(:targetdate, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :tag)
      RETURNING trans_id INTO :id`,
     {
-      uname, exvalue: value, targetdate, note, wallet_id: wallet.wallet_id, category: finalCategory,
+      uname, exvalue: value, targetdate, note, wallet_id: wallet.wallet_id, category: finalCategory, tag: at.tag,
       id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
     }
   );
@@ -188,6 +196,7 @@ async function create(req, res, connection, uname) {
       exvalue: value,
       datetime: targetdate,
       note,
+      tag: at.tag,
       category: { ...describe(finalCategory, value), source, ...(aiPending ? { ai_pending: true } : {}) },
       ...(budget ? { budget } : {}),
     },
@@ -222,10 +231,12 @@ async function update(req, res, connection, uname) {
       return badRequest(res, "Field 'category' is not a valid category for this amount.");
     }
   }
+  const t = readTag(req.body);
+  if (t.error) return badRequest(res, t.error);
 
   const current = await executeQuery(
     connection,
-    `SELECT category, note, exvalue, TO_CHAR(fulldate, 'YYYY-MM'), wallet_id, TO_CHAR(fulldate, 'YYYY-MM-DD')
+    `SELECT category, note, exvalue, TO_CHAR(fulldate, 'YYYY-MM'), wallet_id, TO_CHAR(fulldate, 'YYYY-MM-DD'), tag
        FROM expense WHERE trans_id = :id AND uname = :uname`,
     { id: Number(id), uname }
   );
@@ -252,15 +263,17 @@ async function update(req, res, connection, uname) {
     newCategory = (await categorize(connection, uname, note, value)).category;
   }
 
+  const newTag = t.tag !== undefined ? t.tag : current.rows[0][6] || null;
   const result = await executeQuery(
     connection,
     `UPDATE expense
         SET exvalue = :exvalue,
             fulldate = TO_DATE(:targetdate, 'YYYY-MM-DD HH24:MI:SS'),
             note = :note,
-            category = :category
+            category = :category,
+            tag = :tag
       WHERE trans_id = :id AND uname = :uname`,
-    { exvalue: value, targetdate, note, category: newCategory, id: Number(id), uname }
+    { exvalue: value, targetdate, note, category: newCategory, tag: newTag, id: Number(id), uname }
   );
   if (!result.rowsAffected) {
     return res.status(404).json({ status: "error", message: "Record not found" });
@@ -282,7 +295,7 @@ async function update(req, res, connection, uname) {
   return res.status(200).json({
     status: "success",
     data: {
-      id: Number(id), exvalue: value, datetime: targetdate, note, category: describe(newCategory, value),
+      id: Number(id), exvalue: value, datetime: targetdate, note, tag: newTag, category: describe(newCategory, value),
       ...(budget ? { budget } : {}),
     },
   });

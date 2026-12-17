@@ -29,6 +29,7 @@ const routes = new Map([
   ["me-notify", require("../handlers/me-notify")],
   ["me-recurring", require("../handlers/me-recurring")],
   ["me-summary", require("../handlers/me-summary")],
+  ["me-tags", require("../handlers/me-tags")],
   ["me-transactions", require("../handlers/me-transactions")],
   ["me-wallets", require("../handlers/me-wallets")],
   ["monthly-summary", require("../handlers/monthly-summary")],
@@ -43,6 +44,7 @@ const routes = new Map([
   ["sumbymonth", require("../handlers/sumbymonth")],
   ["sumbynote", require("../handlers/sumbynote")],
   ["sumday", require("../handlers/sumday")],
+  ["tags", require("../handlers/tags")],
   ["wallet", require("../handlers/wallet")],
   ["wallets", require("../handlers/wallets")],
 ]);

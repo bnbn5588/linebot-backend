@@ -10,7 +10,20 @@ const { categorize, describe } = require("../components/categories");
 const { afterResponse } = require("../components/background");
 const { aiFill, aiSkipReason } = require("../components/aiFill");
 const { budgetAlert } = require("../components/budget");
+const { extractAtTag } = require("../components/tags");
 const { parseAmount, isMissing, isValidDateTime, isTextWithin, periodRange, dateRangeError } = require("../components/utilities");
+
+// This month's spending (negative) and record count of a tag, for the reply
+async function tagMonth(connection, uname, walletId, tag, ym) {
+  const r = await executeQuery(
+    connection,
+    `SELECT count(*), NVL(sum(CASE WHEN exvalue < 0 THEN exvalue END), 0) FROM expense
+      WHERE uname = :uname AND wallet_id = :wallet_id AND tag = :tag
+        AND fulldate >= TO_DATE(:ym, 'YYYY-MM') AND fulldate < ADD_MONTHS(TO_DATE(:ym, 'YYYY-MM'), 1)`,
+    { uname, wallet_id: Number(walletId), tag, ym }
+  );
+  return { count: r.rows[0][0], expense: r.rows[0][1] };
+}
 
 module.exports = async (req, res) => {
   apiKeyMiddleware(req, res, async () => {
@@ -82,11 +95,13 @@ module.exports = async (req, res) => {
 
       // Pick a category (#tag > remembered > keyword > other). A recognised
       // #tag is removed from the stored note.
-      const cat = await categorize(connection, uname, note, parsedValue);
-      const storedNote = cat.note || note;
+      // "@name" is the record's tag (components/tags.js), removed from the note
+      const at = extractAtTag(note);
+      const cat = await categorize(connection, uname, at.note, parsedValue);
+      const storedNote = cat.note || at.note;
 
       const sql_insert_with_param =
-        "INSERT INTO expense(UNAME,EXVALUE,FULLDATE,NOTE,WALLET_ID,CATEGORY) VALUES (:uname,:exvalue,TO_DATE(:targetdate, 'YYYY-MM-DD HH24:MI:SS'),:note,:wallet_id,:category) RETURNING trans_id INTO :id";
+        "INSERT INTO expense(UNAME,EXVALUE,FULLDATE,NOTE,WALLET_ID,CATEGORY,TAG) VALUES (:uname,:exvalue,TO_DATE(:targetdate, 'YYYY-MM-DD HH24:MI:SS'),:note,:wallet_id,:category,:tag) RETURNING trans_id INTO :id";
       const dataInsert = {
         uname,
         exvalue: parsedValue,
@@ -94,6 +109,7 @@ module.exports = async (req, res) => {
         note: storedNote,
         wallet_id,
         category: cat.category,
+        tag: at.tag,
         id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
       };
       const insertResult = await executeQuery(
@@ -157,6 +173,8 @@ module.exports = async (req, res) => {
             detail: storedNote,
             category: { ...describe(cat.category, parsedValue), source: cat.source, ...(aiPending ? { ai_pending: true } : {}) },
             targetdate: date,
+            tag: at.tag,
+            ...(at.tag ? { tag_month: await tagMonth(connection, uname, wallet_id, at.tag, yearMonth) } : {}),
             sum_day: records1.rows[0][1],
             targetmonth: records2.rows[0][0],
             sum_month: records2.rows[0][1],

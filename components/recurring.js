@@ -7,6 +7,7 @@ const { parseAmount, isTextWithin } = require("./utilities");
 const { WEB_APP_URL } = require("./help");
 const { push, fmtMoney, clip } = require("./monthlySummary");
 const { quotaOk } = require("./notify");
+const { readTag, extractAtTag } = require("./tags");
 
 // Recurring records (RECURRING, migration 011): rent, internet, salary...
 // Set in the web app (/api/me-recurring); listed by the bot ("ประจำ").
@@ -113,18 +114,18 @@ function dueMonth(item, today) {
   return ym;
 }
 
-const COLS = "rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date";
+const COLS = "rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date, tag";
 const NCOLS = COLS.split(", ").length;
-function fromRow([rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date]) {
+function fromRow([rec_id, exvalue, note, category, day_of_month, notify, paused, start_month, last_month, start_date, end_date, tag]) {
   return {
     rec_id, exvalue, note, category, day_of_month, notify: notify === 1, paused: paused === 1, start_month, last_month,
-    start_date: start_date || null, end_date: end_date || null,
+    start_date: start_date || null, end_date: end_date || null, tag: tag || null,
   };
 }
 // first_date: the first record the daily run makes (or made) on its own
 function publicItem(x, today) {
   return {
-    id: x.rec_id, exvalue: x.exvalue, note: x.note, category: describe(x.category, x.exvalue),
+    id: x.rec_id, exvalue: x.exvalue, note: x.note, category: describe(x.category, x.exvalue), tag: x.tag,
     day: x.day_of_month, notify: x.notify, paused: x.paused, next_date: nextDue(x, today),
     start_date: x.start_date, end_date: x.end_date, first_date: dueDate(x.start_month, x.day_of_month),
     ended: isEnded(x, today), remaining: remaining(x, today),
@@ -195,6 +196,11 @@ function readItem(body, partial = false) {
     else if (!isDate(body[k]) || body[k] > LAST_DATE) return { error: `Field '${k}' must be a date (YYYY-MM-DD).` };
     else out[k] = body[k];
   }
+  if (has("tag")) {
+    const t = readTag(body);
+    if (t.error) return t;
+    out.tag = t.tag;
+  }
   if (has("backfill")) {
     const b = body.backfill;
     if (!Array.isArray(b) || b.length > BACKFILL_MONTHS || !b.every(isDate)) {
@@ -260,9 +266,9 @@ async function addBackfill(connection, uname, walletId, item, dates) {
   try {
     // one round trip for up to BACKFILL_MONTHS rows
     await connection.executeMany(
-      `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id)
-       VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id)`,
-      dates.map((date) => ({ uname, exvalue: item.exvalue, d: `${date} ${RUN_TIME}`, note: item.note, wallet_id: walletId, category, rec_id: item.rec_id })),
+      `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id, tag)
+       VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id, :tag)`,
+      dates.map((date) => ({ uname, exvalue: item.exvalue, d: `${date} ${RUN_TIME}`, note: item.note, wallet_id: walletId, category, rec_id: item.rec_id, tag: item.tag || null })),
       { autoCommit: false }
     );
     await connection.commit();
@@ -308,6 +314,12 @@ async function pickCategory(connection, uname, note, value, chosen) {
 async function createItem(connection, uname, wallet, body) {
   const f = readItem(body);
   if (f.error) return f;
+  // no tag field: "@name" in the note is the tag (as for a record)
+  if (f.tag === undefined) {
+    const at = extractAtTag(f.note);
+    f.note = at.note;
+    f.tag = at.tag;
+  }
   const c = await pickCategory(connection, uname, f.note, f.exvalue, f.category);
   if (c.error) return c;
   const today = todayIn(wallet.timezone);
@@ -315,7 +327,7 @@ async function createItem(connection, uname, wallet, body) {
   if (bad) return bad;
   const startMonth = startMonthFor(today, f.day, f.start_date || null);
   const draft = {
-    rec_id: null, note: c.note, exvalue: f.exvalue, day_of_month: f.day, start_date: f.start_date || null,
+    rec_id: null, note: c.note, exvalue: f.exvalue, day_of_month: f.day, start_date: f.start_date || null, tag: f.tag,
     end_date: f.end_date || null, start_month: startMonth,
   };
   const backfill = await checkBackfill(connection, uname, wallet.wallet_id, draft, today, f.backfill);
@@ -343,12 +355,12 @@ async function createItem(connection, uname, wallet, body) {
   // moment clash on the primary key, so try again once.
   const insert = () => executeQuery(
     connection,
-    `INSERT INTO recurring (rec_id, uname, wallet_id, exvalue, note, category, day_of_month, notify, start_month, start_date, end_date)
-     VALUES ((SELECT NVL(MAX(rec_id), 0) + 1 FROM recurring), :uname, :wallet_id, :exvalue, :note, :category, :day, :notify, :start_month, :start_date, :end_date)
+    `INSERT INTO recurring (rec_id, uname, wallet_id, exvalue, note, category, day_of_month, notify, start_month, start_date, end_date, tag)
+     VALUES ((SELECT NVL(MAX(rec_id), 0) + 1 FROM recurring), :uname, :wallet_id, :exvalue, :note, :category, :day, :notify, :start_month, :start_date, :end_date, :tag)
      RETURNING rec_id INTO :id`,
     {
       uname, wallet_id: wallet.wallet_id, exvalue: f.exvalue, note: c.note, category: c.category, day: f.day,
-      notify: f.notify === false ? 0 : 1, start_month: startMonth, start_date: draft.start_date, end_date: draft.end_date,
+      notify: f.notify === false ? 0 : 1, start_month: startMonth, start_date: draft.start_date, end_date: draft.end_date, tag: f.tag,
       id: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
     },
     opts
@@ -401,18 +413,19 @@ async function updateItem(connection, uname, id, body) {
   if (bad) return bad;
   let start = old.start_month;
   if (day !== old.day_of_month || (old.paused && !paused) || startChanged) start = startMonthFor(today, day, startDate);
-  const draft = { ...old, note, exvalue: value, category, day_of_month: day, start_date: startDate, end_date: endDate, start_month: start };
+  const tag = f.tag !== undefined ? f.tag : old.tag;
+  const draft = { ...old, note, exvalue: value, category, day_of_month: day, start_date: startDate, end_date: endDate, start_month: start, tag };
   const backfill = await checkBackfill(connection, uname, old.wallet_id, draft, today, f.backfill);
   if (backfill.error) return backfill;
   await executeQuery(
     connection,
     `UPDATE recurring SET exvalue = :exvalue, note = :note, category = :category, day_of_month = :day,
             notify = :notify, paused = :paused, start_month = :start_month, start_date = :start_date,
-            end_date = :end_date, updated_at = SYSDATE
+            end_date = :end_date, tag = :tag, updated_at = SYSDATE
       WHERE uname = :uname AND rec_id = :id`,
     {
       exvalue: value, note, category, day, notify: (f.notify ?? old.notify) ? 1 : 0, paused: paused ? 1 : 0,
-      start_month: start, start_date: startDate, end_date: endDate, uname, id,
+      start_month: start, start_date: startDate, end_date: endDate, tag, uname, id,
     }
   );
   const item = await getItem(connection, uname, id);
@@ -547,11 +560,11 @@ async function runDue(connection, { only = null, dryRun = false, now = new Date(
       const category = x.category && isValidFor(x.category, x.exvalue) ? x.category : (await categorize(connection, uname, x.note, x.exvalue)).category;
       const ins = await executeQuery(
         connection,
-        `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id)
-         VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id)
+        `INSERT INTO expense (uname, exvalue, fulldate, note, wallet_id, category, recurring_id, tag)
+         VALUES (:uname, :exvalue, TO_DATE(:d, 'YYYY-MM-DD HH24:MI:SS'), :note, :wallet_id, :category, :rec_id, :tag)
          RETURNING trans_id INTO :tid`,
         {
-          uname, exvalue: x.exvalue, d: `${date} ${time}`, note: x.note, wallet_id: walletId, category, rec_id: x.rec_id,
+          uname, exvalue: x.exvalue, d: `${date} ${time}`, note: x.note, wallet_id: walletId, category, rec_id: x.rec_id, tag: x.tag,
           tid: { dir: oracledb.BIND_OUT, type: oracledb.NUMBER },
         },
         opts

@@ -23,6 +23,7 @@ const HELP = {
           ["-จำนวน โน้ต", "รายจ่าย", "-120 ข้าวเที่ยง"],
           ["+จำนวน โน้ต", "รายรับ", "+30000 เงินเดือน"],
           ["#หมวด", "เลือกหมวดเอง (ไม่ใส่ก็ได้)", "-60 กาแฟ #เครื่องดื่ม"],
+          ["@แท็ก", "จัดกลุ่มข้ามหมวด เช่น ค่ารถทั้งหมด", "-1500 น้ำมัน @รถ"],
           ["-d / -h", "ระบุวันที่ / เวลา", "-80 ข้าว -d 2026-11-01 -h 12:30"],
         ],
         note: "ใส่ลูกน้ำได้ เช่น -1,500 และทศนิยมได้ 2 ตำแหน่ง" },
@@ -35,7 +36,10 @@ const HELP = {
           "🗑️ ลบ — มีให้ยืนยันก่อน",
         ] },
       { title: "📊 ดูยอด",
-        rows: [["วันนี้ · เมื่อวาน · เดือนนี้", "ยอดจ่าย รับ และหมวดที่ใช้มากที่สุดของกระเป๋าที่ใช้อยู่"]],
+        rows: [
+          ["วันนี้ · เมื่อวาน · เดือนนี้", "ยอดจ่าย รับ และหมวดที่ใช้มากที่สุดของกระเป๋าที่ใช้อยู่"],
+          ["แท็ก · แท็ก รถ", "แท็กทั้งหมด / ยอดของแท็กเดียว แยกเดือนและหมวด"],
+        ],
         note: "ดูเดือนอื่น: sumbynote -m 2026-10",
         buttons: [
           { label: "ยอดวันนี้", text: "วันนี้" },
@@ -108,6 +112,7 @@ const HELP = {
           ["-amount note", "Expense", "-120 lunch"],
           ["+amount note", "Income", "+30000 salary"],
           ["#category", "Pick the category (optional)", "-60 coffee #drink"],
+          ["@tag", "Group across categories, e.g. all car costs", "-1500 fuel @car"],
           ["-d / -h", "Date / time", "-80 lunch -d 2026-11-01 -h 12:30"],
         ],
         note: "Commas and 2 decimals are fine, e.g. -1,500.50" },
@@ -120,7 +125,10 @@ const HELP = {
           "🗑️ Delete — asks to confirm",
         ] },
       { title: "📊 Balances",
-        rows: [["today · yesterday · month", "Spent, received and top categories of the current wallet"]],
+        rows: [
+          ["today · yesterday · month", "Spent, received and top categories of the current wallet"],
+          ["tags · tag car", "All tags / one tag by month and category"],
+        ],
         note: "Another month: sumbynote -m 2026-10",
         buttons: [
           { label: "Today", text: "today" },

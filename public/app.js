@@ -34,6 +34,10 @@
     categories: [],
     category: null,
     note: null, // { key, kind } picked in the by-note list or the note picker
+    tag: null, // tag filter of the record list ("ดูรายการทั้งหมดในแท็กนี้")
+    tags: [], // this wallet's tags (me-tags), for the tag card and the editors' list
+    tagSel: null, // tag open in the tag card
+    tagSeq: 0,
     txMonths: null, // by_month of an all-months list (note or search)
     txDays: null, // by_day of a one-month list (day headers)
     sumSeq: 0, // latest me-summary / me-budget request (older answers are dropped)
@@ -258,7 +262,7 @@
   // fetch with the token, then save via a temporary <a download>.
   // The CSV is the record list as shown: same month / type / category / note / search
   function listAllMonths() {
-    return state.q.trim() !== "" || !!state.note;
+    return state.q.trim() !== "" || !!state.note || !!state.tag;
   }
   function exportFilters() {
     return {
@@ -268,12 +272,14 @@
       category: state.category ? state.category.key : "",
       note: state.note ? state.note.key : "",
       q: state.q.trim().slice(0, 100), // the server refuses longer
+      tag: state.tag || "",
       sort: state.txSort,
     };
   }
   function exportLabel() {
     const parts = [];
     if (state.category) parts.push(`${state.category.icon} ${state.category.label}`);
+    if (state.tag) parts.push(`🏷️ ${clipText(state.tag, 12)}`);
     if (state.note) parts.push(`📝 ${clipText(state.note.key, 16)}`);
     else if (state.q.trim()) parts.push(`"${clipText(state.q.trim(), 12)}"`);
     if (state.type !== "all") parts.push(TYPES[state.type].label);
@@ -393,7 +399,7 @@
   async function loadAll() {
     await flushDelete();
     updateMonthNav();
-    await Promise.all([loadSummary(), loadTx(true), loadBudgets(), loadRecurring()]);
+    await Promise.all([loadSummary(), loadTx(true), loadBudgets(), loadRecurring(), loadTags()]);
     requestAnimationFrame(markJump); // card heights changed
   }
 
@@ -814,6 +820,7 @@
     recDlg.querySelector(`input[name=rSign][value="${sign}"]`).checked = true;
     $("rAmount").value = isNew ? "" : String(Math.abs(x.exvalue));
     $("rNote").value = isNew ? "" : x.note;
+    $("rTag").value = isNew ? "" : (x.tag || "");
     fillRecCategory(sign === "-" ? "expense" : "income", isNew ? "" : x.category.key, isNew);
     $("rDay").value = String(isNew ? Number(nowLocal(state.wallet.timezone).date.slice(8, 10)) : x.day);
     recDayHint();
@@ -874,7 +881,11 @@
     const note = $("rNote").value.replace(/\s+/g, " ").trim();
     if (!note) { setRecError("ใส่โน้ตก่อน"); $("rNote").focus(); return; }
     if (noteTooLong(note)) { setRecError(NOTE_TOO_LONG); $("rNote").focus(); return; }
+    const tag = readTagInput("rTag");
+    if (tag === undefined) { setRecError(TAG_BAD); $("rTag").focus(); return; }
     const body = { exvalue: sign + raw, note, day: Number($("rDay").value), notify: $("rNotify").checked };
+    // adding with no tag: an "@name" in the note is taken; editing: null removes it
+    if (tag || recEditing) body.tag = tag;
     const cat = $("rCategory").value;
     if (cat) body.category = cat;
     const start = $("rStart").value, hasEnd = $("rHasEnd").checked, end = $("rEnd").value;
@@ -1560,6 +1571,89 @@
     run(loadAll);
   }
 
+  // The record list of one tag, every month (the chip clears it)
+  function setTagFilter(tag) {
+    state.tag = tag || null;
+    showFilterChips();
+    run(() => loadTx(true));
+  }
+
+  // ---------- tags (me-tags): a card with this wallet's tags and one tag's totals
+  const TAG_RE = /^@?[\p{L}\p{M}\p{N}_-]{1,20}$/u;
+  const TAG_BAD = "แท็กใช้ตัวอักษร ตัวเลข _ หรือ - ได้ไม่เกิน 20 ตัว และห้ามเว้นวรรค";
+  // input value -> "รถ" / null (empty) / undefined (invalid)
+  function readTagInput(id) {
+    const v = $(id).value.trim();
+    if (!v) return null;
+    if (!TAG_RE.test(v)) return undefined;
+    return v.replace(/^@/, "").toLowerCase();
+  }
+  async function loadTags() {
+    const seq = ++state.tagSeq;
+    let tags;
+    try {
+      tags = (await api("me-tags?" + q({ wallet_id: state.wallet.wallet_id }))).tags;
+    } catch (e) {
+      if (e instanceof AuthError || seq !== state.tagSeq) return;
+      $("tagChips").replaceChildren(el("p", "empty", "โหลดแท็กไม่สำเร็จ"));
+      $("tagChips").hidden = false;
+      $("tagDetail").hidden = true;
+      return;
+    }
+    if (seq !== state.tagSeq) return;
+    state.tags = tags;
+    $("tagOptions").replaceChildren(...tags.map((t) => { const o = el("option"); o.value = t.tag; return o; }));
+    $("tagCount").textContent = tags.length ? `${tags.length} แท็ก` : "";
+    if (!tags.some((t) => t.tag === state.tagSel)) state.tagSel = tags.length ? tags[0].tag : null;
+    renderTagChips();
+    $("tagHelp").hidden = tags.length > 0 && !!state.tagSel;
+    if (state.tagSel) await loadTagDetail(state.tagSel, seq);
+    else $("tagDetail").hidden = true;
+  }
+  function renderTagChips() {
+    $("tagChips").replaceChildren(...state.tags.map((t) => {
+      const b = el("button", "chip", `🏷️ ${t.tag}`);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(t.tag === state.tagSel));
+      b.addEventListener("click", () => {
+        if (state.tagSel === t.tag) return;
+        state.tagSel = t.tag;
+        renderTagChips();
+        run(() => loadTagDetail(t.tag, ++state.tagSeq));
+      });
+      return b;
+    }));
+    $("tagChips").hidden = !state.tags.length;
+  }
+  async function loadTagDetail(tag, seq) {
+    let x;
+    try {
+      x = (await api("me-tags?" + q({ wallet_id: state.wallet.wallet_id, tag }))).summary;
+    } catch (e) {
+      if (e instanceof AuthError || seq !== state.tagSeq) return;
+      $("tagDetail").hidden = true;
+      return;
+    }
+    if (seq !== state.tagSeq) return;
+    const net = (m) => Number(m.expense) + Number(m.income);
+    $("tagMonth").textContent = money(net(x.month), true);
+    $("tagMonthN").textContent = `${x.month.count} รายการ · ${monthLabel(x.month.month)}`;
+    $("tagAll").textContent = money(net(x), true);
+    $("tagAllN").textContent = x.count ? `${x.count} รายการ · ตั้งแต่ ${shortDate(x.first)}` : "ยังไม่มีรายการ";
+    const row = (label, v, n) => {
+      const li = el("li");
+      const right = el("span", "v", money(v, true));
+      right.append(el("span", "n", `(${n})`));
+      li.append(el("span", "", label), right);
+      return li;
+    };
+    $("tagCats").replaceChildren(...(x.by_category.length ? x.by_category.map((c) => row(`${c.category.icon} ${c.category.label}`, c.total, c.count)) : [el("li", "empty", "-")]));
+    $("tagMonths").replaceChildren(...(x.by_month.length ? x.by_month.slice(0, 12).map((m) => row(monthLabel(m.month), net(m), m.count)) : [el("li", "empty", "-")]));
+    $("tagShowTx").hidden = !x.count;
+    $("tagDetail").hidden = false;
+  }
+
   function clipText(t, n) {
     const chars = [...String(t)];
     return chars.length > n ? chars.slice(0, n - 1).join("") + "…" : chars.join("");
@@ -1577,7 +1671,8 @@
     };
     const catChip = () => state.category && chip(`${state.category.icon} ${state.category.label}`, "ล้างตัวกรองหมวด", () => setCategoryFilter(null));
     const noteChip = () => state.note && chip(`📝 ${clipText(state.note.key, 24)} · ทุกเดือน`, "ล้างตัวกรองโน้ต", () => setNoteFilter(null));
-    for (const [row, chips] of [["chartChipRow", [catChip(), noteChip()]], ["catChipRow", [catChip(), noteChip()]], ["noteChipRow", [catChip()]]]) {
+    const tagChip = () => state.tag && chip(`🏷️ ${state.tag} · ทุกเดือน`, "ล้างตัวกรองแท็ก", () => setTagFilter(null));
+    for (const [row, chips] of [["chartChipRow", [catChip(), noteChip()]], ["catChipRow", [catChip(), noteChip(), tagChip()]], ["noteChipRow", [catChip()]]]) {
       const list = chips.filter(Boolean);
       $(row).replaceChildren(...list);
       $(row).hidden = !list.length;
@@ -1701,6 +1796,7 @@
       type: state.type,
       category: state.category ? state.category.key : "",
       note: state.note ? state.note.key : "",
+      tag: state.tag || "",
       limit: PAGE,
       offset: state.offset,
     }));
@@ -1728,7 +1824,7 @@
     const list = $("txList");
     renderTxSummary();
     if (!state.tx.length) {
-      list.replaceChildren(el("li", "empty", state.q || state.note ? "ไม่พบรายการ" : TYPES[state.type].empty));
+      list.replaceChildren(el("li", "empty", state.q || state.note || state.tag ? "ไม่พบรายการ" : TYPES[state.type].empty));
     } else {
       // month headers only when the list is in date order
       const byDate = state.txSort === "new" || state.txSort === "old";
@@ -1764,7 +1860,7 @@
           el("span", "note", t.note || "-"),
           el("span", "amt", money(t.exvalue, true)),
           el("span", "when", byDay ? t.datetime.slice(11, 16) : whenLabel(t.datetime)),
-          el("span", "kind", (t.recurring ? "🔁 " : "") + (t.category ? `${t.category.icon} ${t.category.label}` : (t.exvalue >= 0 ? "รายรับ" : "รายจ่าย")))
+          el("span", "kind", (t.recurring ? "🔁 " : "") + (t.category ? `${t.category.icon} ${t.category.label}` : (t.exvalue >= 0 ? "รายรับ" : "รายจ่าย")) + (t.tag ? ` · 🏷️ ${t.tag}` : ""))
         );
         b.addEventListener("click", () => openEditor(t));
         li.append(b);
@@ -2009,6 +2105,8 @@
       showToast(`ย้ายไปถังขยะแล้ว · กู้คืนได้ใน ${r.trash_days} วัน`);
       if (viewing) {
         state.note = null;
+        state.tag = null;
+        state.tagSel = null;
         state.allNotes = null;
         showFilterChips();
         state.month = currentMonth(state.wallet.timezone);
@@ -2320,6 +2418,7 @@
     $("fDate").value = sameMonth ? now.date : `${state.month}-01`;
     $("fTime").value = sameMonth ? now.time : "12:00";
     $("fNote").value = "";
+    $("fTag").value = "";
     fillCategorySelect("expense", "");
     setFormError("");
     setBusy(false);
@@ -2337,6 +2436,7 @@
     $("fDate").value = d;
     $("fTime").value = time;
     $("fNote").value = t.note || "";
+    $("fTag").value = t.tag || "";
     fillCategorySelect(t.exvalue < 0 ? "expense" : "income", t.category ? t.category.key : null);
     setFormError("");
     setBusy(false);
@@ -2398,6 +2498,7 @@
     let time = $("fTime").value;
     if (/^\d{2}:\d{2}$/.test(time)) time += ":00";
     if (noteTooLong($("fNote").value)) { setFormError(NOTE_TOO_LONG); $("fNote").focus(); return; }
+    if (readTagInput("fTag") === undefined) { setFormError(TAG_BAD); $("fTag").focus(); return; }
     const day = $("fDate").value;
     const sameDay = !t.isNew && String(t.datetime || "").slice(0, 10) === day; // old record, date untouched
     if (day && !sameDay && (day < "2000-01-01" || day > maxRecordDate())) { setFormError(DATE_RANGE_MSG); $("fDate").focus(); return; }
@@ -2407,6 +2508,7 @@
       exvalue: sign + amount,
       targetdate: `${$("fDate").value} ${time}`,
       detail: $("fNote").value,
+      tag: readTagInput("fTag"), // null removes it
     };
     // Send the category only when the user changed it, so an untouched form
     // does not overwrite what the user taught for this note.
@@ -2444,6 +2546,9 @@
       detail: $("fNote").value,
     };
     if ($("fCategory").value) body.category = $("fCategory").value;
+    // empty: the server takes an "@name" in the note instead
+    const tag = readTagInput("fTag");
+    if (tag) body.tag = tag;
     setBusy(true);
     try {
       const r = await api("me-transactions", { method: "POST", body });
@@ -2451,7 +2556,7 @@
       closeEditor();
       const c = r.category;
       // one toast (two would stack on the same spot)
-      showToast(`บันทึกแล้ว ${r.note} ${money(r.exvalue, true)} → ${c.icon} ${c.label}${c.ai_pending ? " (AI กำลังช่วยเดาหมวด)" : ""}${budgetWarn(r.budget)}`);
+      showToast(`บันทึกแล้ว ${r.note} ${money(r.exvalue, true)} → ${c.icon} ${c.label}${r.tag ? ` · 🏷️ ${r.tag}` : ""}${c.ai_pending ? " (AI กำลังช่วยเดาหมวด)" : ""}${budgetWarn(r.budget)}`);
       // show the month the record went into
       const ym = body.targetdate.slice(0, 7);
       if (ym !== state.month) {
@@ -2663,6 +2768,8 @@
     state.wallet = state.wallets.find((w) => String(w.wallet_id) === e.target.value) || state.wallet;
     store.set("wallet_id", String(state.wallet.wallet_id));
     state.note = null; // notes belong to a wallet
+    state.tag = null; // so do tags
+    state.tagSel = null;
     state.allNotes = null;
     showFilterChips();
     run(loadAll);
@@ -2684,6 +2791,10 @@
   $("memoryCard").addEventListener("toggle", () => { if ($("memoryCard").open) run(loadMemory); });
   $("more").addEventListener("click", () => run(() => loadTx(false)));
   $("exportCsv").addEventListener("click", exportCsv);
+  $("tagShowTx").addEventListener("click", () => {
+    setTagFilter(state.tagSel);
+    $("secTx").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   $("pickNote").addEventListener("click", () => run(openNotePicker));
   $("addTx").addEventListener("click", openAdd);
   $("fab").addEventListener("click", openAdd);

@@ -52,7 +52,8 @@ x-api-key: <API_KEY>
 
 | Method | Endpoint | Parameters | Description |
 |---|---|---|---|
-| `POST` | `/api/add` | body: `uname`, `wallet_id`, `exvalue` (e.g. `-120`, `+1,500.50`), `targetdate` (`YYYY-MM-DD HH:MM:SS`), `detail` | Add an income/expense record; returns the day and month totals |
+| `POST` | `/api/add` | body: `uname`, `wallet_id`, `exvalue` (e.g. `-120`, `+1,500.50`), `targetdate` (`YYYY-MM-DD HH:MM:SS`), `detail` | Add an income/expense record (an `@name` in `detail` is its tag); returns the day and month totals, and `tag` / `tag_month` |
+| `POST` | `/api/tags` | body: `uname`, optional `tag` | The bot's "แท็ก" / "แท็ก รถ": tags of the current wallet, or one tag's summary (as `/api/me-tags`) |
 | `GET` | `/api/sumall` | `uname`, `wallet_id` | Total balance and first record date (404 if the wallet has no records) |
 | `GET` | `/api/sumbymonth` | `uname`, `wallet_id` | Balance per month |
 | `GET` | `/api/sumbynote` | `uname`, `wallet_id`, optional `month` (`YYYY-MM`) | Totals grouped by note (case-insensitive) |
@@ -90,8 +91,9 @@ their own records. `API_KEY` must never be put in the web page.
 | `GET` | `/api/me` | – | Current wallet and all wallets (404 `NO_WALLET` if the user never created one) |
 | `GET` | `/api/me-summary` | `wallet_id`, `month` (`YYYY-MM`), `type`, `category`, `note` | Totals, income/expense/balance per month, totals by note and by category for the month (each note and category with `prev_total`, the month before — only the same days so far when `month` is the current month, see `compare.prev_days` — and `avg_total`, the average of the 3 months before over `compare.avg_months` months with records); with `category` and/or `note` (exact, lower-case trimmed like the by-note list), `filter_months` (also sent as the old name `category_months`); with `month`, `days` — income/expense/balance/count per day of that month that has records (category / note filter applied) |
 | `GET` | `/api/me-notes` | `wallet_id`, optional `q`, `kind` (`income` \| `expense`), `limit` (1–300) | Notes of the wallet, most used first, up to 1000 (`truncated` when there are more): `note` key, `count`, `total`, `last` date, and from the newest record `text` as typed, `last_category`, `last_value`; for the "เลือกโน้ต" picker and the note suggestions. With `q`: only notes containing it (spaces and case ignored), starts-with first, `kind` by the newest record's sign, up to `limit` (default 50) |
-| `GET` | `/api/me-transactions` | `wallet_id`, `month`, `q`, `type`, `category`, `note`, `limit` (≤200), `offset` | Records, newest first; `q` searches notes, `note` is an exact note |
-| `PUT` | `/api/me-transactions` | body: `id`, `exvalue`, `targetdate`, `detail` | Edit a record |
+| `GET` | `/api/me-transactions` | `wallet_id`, `month`, `q`, `type`, `category`, `note`, `tag`, `limit` (≤200), `offset` | Records, newest first, each with `tag`; `q` searches notes, `note` is an exact note, `tag` lists one tag over every month |
+| `PUT` | `/api/me-transactions` | body: `id`, `exvalue`, `targetdate`, `detail`, optional `category`, `tag` (`null` removes it; absent keeps it) | Edit a record |
+| `GET` | `/api/me-tags` | `wallet_id`, optional `tag` | Tags of the wallet (`tag`, `count`, `expense`, `income`, `first`, `last`), or with `tag` its `summary` (totals, this `month`, `by_month`, `by_category`) — see [Tags](#tags) |
 | `DELETE` | `/api/me-transactions` | `id` | Delete a record |
 | `GET` | `/api/me-notify` | – | Notification switches of the signed-in user: `remind`, `remind_paused`, `weekly`, `monthly` (see [Reminders](#reminders-and-weekly-summary)) |
 | `PUT` | `/api/me-notify` | body: `kind` (`remind` \| `weekly` \| `monthly`), `on` (true/false) | Turn one on/off (same columns as the bot commands); returns all switches |
@@ -348,6 +350,29 @@ replies (no push quota) with a card for the current wallet, in its own time zone
 The quick-reply buttons always include "📆 วันนี้" and "🗓️ เดือนนี้"; after one
 of these cards they are "📆 วันนี้", "⏪ เมื่อวาน", "🗓️ เดือนนี้" first. The help
 card "📊 ดูยอด" lists the commands. Tests: `~/devbox/period-test.js`.
+
+## Tags
+
+One optional tag per record groups records across categories, e.g. every cost
+of a car: fuel stays 🚗 เดินทาง and the insurance 🛡️ ประกัน, both tagged "รถ".
+Any name works (`@ทริปญี่ปุ่น`, `@แต่งบ้าน`): 1–20 letters, digits, `_` or `-`,
+no spaces, stored lower-case (`components/tags.js`, migration
+`scripts/migrations/013-tags.sql`: `EXPENSE.TAG`, `RECURRING.TAG`).
+
+- Typing: `-1500 น้ำมัน @รถ` in the bot (or the web note field) — the first valid
+  `@name` is the tag and is removed from the note; `#` still picks the category
+  (`-300 ค่าที่พัก @ทริป #ที่พัก`). The bot's record card adds
+  "🏷️ @รถ · เดือนนี้ −16,500 (2 รายการ)".
+- Web: a "แท็ก" field in the record and recurring editors (suggests the wallet's
+  tags); card **แท็ก** (jump "แท็ก") with a chip per tag, newest first: this month,
+  all time, by category, by month (12) and "ดูรายการทั้งหมดในแท็กนี้", which filters
+  the record list to the tag over every month (a "🏷️ … ✕" chip clears it; CSV
+  export follows it and has a "แท็ก" column).
+- Recurring items carry a tag to every record they make (daily run and
+  back-fill).
+- Bot: `แท็ก` / `tags` lists the tags with totals and a button each;
+  `แท็ก รถ` / `tag car` gives this month, all time, by category and the last 6
+  months.
 
 ## Recurring records
 

@@ -7,10 +7,11 @@ const rec = require("../components/recurring");
 //   GET    /api/me-recurring?wallet_id=      → { wallet_id, items: [...], limit }
 //   GET    /api/me-recurring?backfill=1&wallet_id=&id?&day=&start_date=&end_date?&note=&exvalue=
 //          → { dates: [{ date, recorded, similar }], max }   past due days to offer
-//   POST   /api/me-recurring { wallet_id, exvalue, note, day, category?, notify?, start_date?, end_date?, backfill? }   add
-//   PUT    /api/me-recurring { id, exvalue?, note?, day?, category?, notify?, paused?, start_date?, end_date?, backfill? }   edit
+//   POST   /api/me-recurring { wallet_id, exvalue, note, day, category?, tag?, notify?, start_date?, end_date?, backfill? }   add
+//          (no tag field: an "@name" in the note is the tag)
+//   PUT    /api/me-recurring { id, exvalue?, note?, day?, category?, tag?, notify?, paused?, start_date?, end_date?, backfill? }   edit
 //   DELETE /api/me-recurring?id=
-// Item: { id, exvalue, note, category, day, notify, paused, next_date, start_date,
+// Item: { id, exvalue, note, category, tag, day, notify, paused, next_date, start_date,
 // end_date, first_date, ended, remaining } (+ backfilled after POST / PUT).
 // Auth: LINE ID token.
 const isId = (v) => /^\d{1,15}$/.test(String(v ?? ""));

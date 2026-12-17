@@ -1,5 +1,6 @@
 const { typeCondition } = require("./utilities");
 const { CATEGORIES } = require("./categories");
+const { cleanTag } = require("./tags");
 
 const CATEGORY_KEYS = new Set(CATEGORIES.map((c) => c.key));
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -9,9 +10,9 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 // me-transactions (the list) and me-export (the CSV), so the file is exactly
 // what the list shows.
 //   month YYYY-MM | type income|expense|all | category <key> |
-//   note <by-note key, exact> | q <text, contains>
+//   note <by-note key, exact> | q <text, contains> | tag <name>
 // -> { sql, binds } or { error }
-function buildTxFilter({ month, type, category, note, q } = {}) {
+function buildTxFilter({ month, type, category, note, q, tag } = {}) {
   const typeSql = typeCondition(type);
   if (typeSql === null) return { error: "Parameter 'type' must be 'income', 'expense' or 'all'." };
   let sql = typeSql;
@@ -48,6 +49,12 @@ function buildTxFilter({ month, type, category, note, q } = {}) {
       sql += " AND lower(note) LIKE :q ESCAPE '\\'";
       binds.q = `%${term}%`;
     }
+  }
+  if (tag !== undefined && tag !== null && tag !== "") {
+    const t = cleanTag(tag);
+    if (!t) return { error: "Unknown 'tag'." };
+    sql += " AND tag = :tag";
+    binds.tag = t;
   }
   return { sql, binds };
 }

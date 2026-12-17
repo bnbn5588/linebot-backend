@@ -44,6 +44,7 @@
         <button type="button" data-target="secCats">หมวด</button>
         <button type="button" data-target="budgetCard">งบ</button>
         <button type="button" data-target="recCard">ประจำ</button>
+        <button type="button" data-target="tagCard">แท็ก</button>
         <button type="button" data-target="secNotes">โน้ต</button>
         <button type="button" data-target="secTx">รายการ</button>
       </nav>
@@ -136,6 +137,23 @@
         <p class="muted budget-help" id="recHelp">บันทึกให้อัตโนมัติตอน 7 โมงเช้า (เวลาไทย) ของวันที่ตั้งไว้ เดือนละครั้ง และแจ้งใน LINE พร้อมปุ่มยกเลิก</p>
       </section>
 
+      <section class="card" id="tagCard">
+        <div class="card-head"><h2>แท็ก</h2><span class="muted" id="tagCount"></span></div>
+        <div class="chip-row tag-chips" id="tagChips" role="radiogroup" aria-label="เลือกแท็ก"></div>
+        <div class="tag-detail" id="tagDetail" hidden>
+          <div class="tag-tiles">
+            <div><span class="muted">เดือนนี้</span><b id="tagMonth"></b><small class="muted" id="tagMonthN"></small></div>
+            <div><span class="muted">ทั้งหมด</span><b id="tagAll"></b><small class="muted" id="tagAllN"></small></div>
+          </div>
+          <h3 class="tag-h">แยกตามหมวด</h3>
+          <ul class="tag-rows" id="tagCats"></ul>
+          <h3 class="tag-h">รายเดือน</h3>
+          <ul class="tag-rows" id="tagMonths"></ul>
+          <button type="button" class="btn wide" id="tagShowTx">ดูรายการทั้งหมดในแท็กนี้</button>
+        </div>
+        <p class="muted budget-help" id="tagHelp">รวมยอดข้ามหมวด เช่น ค่าใช้จ่ายรถทั้งหมด: ใส่ @ชื่อแท็ก ในโน้ต (เช่น "น้ำมัน @รถ") หรือใส่ในช่อง "แท็ก" ตอนเพิ่ม/แก้ไขรายการ ตั้งชื่ออะไรก็ได้ เช่น @ทริปญี่ปุ่น @แต่งบ้าน</p>
+      </section>
+
       <section class="card" id="secNotes">
         <div class="card-head"><h2>แยกตามโน้ต</h2><span class="muted" id="noteMonth"></span></div>
         <div class="chip-row" id="noteChipRow" hidden></div>
@@ -192,6 +210,9 @@
       <label class="field">หมวด
         <select id="fCategory"></select>
       </label>
+      <label class="field">แท็ก
+        <input id="fTag" list="tagOptions" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ, ทริปญี่ปุ่น">
+      </label>
       <p class="form-error" id="formError" role="alert" hidden></p>
       <div class="actions">
         <button type="button" class="btn danger" id="btnDelete">ลบ</button>
@@ -217,6 +238,9 @@
       </label>
       <label class="field">หมวด
         <select id="rCategory"></select>
+      </label>
+      <label class="field">แท็ก
+        <input id="rTag" list="tagOptions" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ">
       </label>
       <label class="field">วันที่ของทุกเดือน
         <select id="rDay"></select>
@@ -250,6 +274,8 @@
       </div>
     </form>
   </dialog>
+
+  <datalist id="tagOptions"></datalist>
 
   <dialog id="notePicker" class="sheet picker" aria-labelledby="npTitle">
     <div class="picker-head">
