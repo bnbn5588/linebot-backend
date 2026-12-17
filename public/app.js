@@ -910,7 +910,7 @@
         + (r.backfilled ? ` · บันทึกย้อนหลัง ${r.backfilled} รายการ` : "")
         + (r.paused ? "" : r.ended ? " · สิ้นสุดแล้ว" : ` · ครั้งถัดไป ${shortDate(r.next_date)}`));
       if (r.backfilled) await loadAll(); // the records changed too
-      else await loadRecurring();
+      else await Promise.all([loadRecurring(), loadTags()]); // a new tag shows in the tag card
     } catch (e) {
       if (!(e instanceof AuthError)) setRecError(recErrText(e));
       setRecBusy(false);
@@ -1585,7 +1585,7 @@
   function readTagInput(id) {
     const v = $(id).value.trim();
     if (!v) return null;
-    if (!TAG_RE.test(v)) return undefined;
+    if (!TAG_RE.test(v) || new TextEncoder().encode(v.replace(/^@/, "").toLowerCase()).length > 60) return undefined;
     return v.replace(/^@/, "").toLowerCase();
   }
   async function loadTags() {

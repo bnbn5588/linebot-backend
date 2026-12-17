@@ -174,7 +174,8 @@ module.exports = async (req, res) => {
             category: { ...describe(cat.category, parsedValue), source: cat.source, ...(aiPending ? { ai_pending: true } : {}) },
             targetdate: date,
             tag: at.tag,
-            ...(at.tag ? { tag_month: await tagMonth(connection, uname, wallet_id, at.tag, yearMonth) } : {}),
+            // the record's month; current = it is this month in the wallet's time zone
+            ...(at.tag ? { tag_month: { ...(await tagMonth(connection, uname, wallet_id, at.tag, yearMonth)), month: yearMonth, current: yearMonth === moment.tz(tz).format("YYYY-MM") } } : {}),
             sum_day: records1.rows[0][1],
             targetmonth: records2.rows[0][0],
             sum_month: records2.rows[0][1],

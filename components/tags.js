@@ -12,6 +12,7 @@ const { executeQuery } = require("./db");
 const { describe } = require("./categories");
 
 const TAG_MAX = 20;
+const TAG_MAX_BYTES = 60; // EXPENSE.TAG / RECURRING.TAG are VARCHAR2(60 BYTE)
 const TAG_RE = /^[\p{L}\p{M}\p{N}_-]+$/u;
 
 // "@รถ" / "รถ" / " Car " -> "รถ" / "car"; null for none; undefined if invalid
@@ -21,7 +22,7 @@ function cleanTag(v) {
   if (typeof v !== "string") return undefined;
   const t = v.trim().replace(/^@/, "").toLowerCase();
   if (!t) return null;
-  if ([...t].length > TAG_MAX || !TAG_RE.test(t)) return undefined;
+  if ([...t].length > TAG_MAX || Buffer.byteLength(t, "utf8") > TAG_MAX_BYTES || !TAG_RE.test(t)) return undefined;
   return t;
 }
 
