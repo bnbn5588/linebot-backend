@@ -7,8 +7,8 @@ const { getBudgets } = require("./budget");
 // Bot commands "วันนี้" / "เมื่อวาน" / "เดือนนี้" (today / yesterday / month):
 // totals of the current wallet for that period, in the wallet's own time zone
 // (records are stored in wallet time). Reply message, so no push quota.
-//   day:   income, expense, count, top categories, the newest records
-//   month: income, expense, count, top categories, budgets, and last month's
+//   day:   income, expense, count, top categories, the newest 5 records
+//   month: the same (top 5 categories) plus budgets and last month's
 //          expense up to the same day ("1–5 Nov" vs "1–5 Dec")
 const PERIODS = ["today", "yesterday", "month"];
 const TOP_DAY = 3, TOP_MONTH = 5, RECENT = 5;
@@ -59,12 +59,11 @@ async function periodSummary(connection, uname, wallet, period, now = new Date()
     out.prev = { start: r.prev.start, end: r.prev.end, expense: round2(prev) };
     out.budgets = (await getBudgets(connection, uname, wallet.wallet_id, r.month))
       .map(({ key, icon, label, amount, spent, pct }) => ({ key, icon, label, amount, spent, pct }));
-  } else {
-    out.recent = (await executeQuery(connection,
-      `SELECT e.note, e.exvalue, TO_CHAR(e.fulldate, 'HH24:MI') FROM expense e WHERE ${WHERE}
-        ORDER BY e.fulldate DESC, e.trans_id DESC FETCH FIRST ${RECENT} ROWS ONLY`, b)).rows
-      .map(([note, exvalue, time]) => ({ note, exvalue, time }));
   }
+  out.recent = (await executeQuery(connection,
+    `SELECT e.note, e.exvalue, TO_CHAR(e.fulldate, 'HH24:MI'), TO_CHAR(e.fulldate, 'YYYY-MM-DD') FROM expense e WHERE ${WHERE}
+      ORDER BY e.fulldate DESC, e.trans_id DESC FETCH FIRST ${RECENT} ROWS ONLY`, b)).rows
+    .map(([note, exvalue, time, date]) => ({ note, exvalue, time, date }));
   return out;
 }
 

@@ -344,12 +344,13 @@ replies (no push quota) with a card for the current wallet, in its own time zone
   records (time, note, amount), or "วันนี้ยังไม่มีรายการ" / "เมื่อวานไม่มีรายการ".
 - month: spent, received, net, last month's spending over the same days
   (1–5 Nov when today is 5 Dec; capped at the month's end), the top 5 expense
-  categories with "งบ X%" where a budget is set, and the record count
+  categories with "งบ X%" where a budget is set, and the newest 5 records like
+  the day card but with the date instead of the time ("18 ธ.ค. ข้าว −50")
   (10 times last month or more reads "มากกว่า N เท่า").
 
 The quick-reply buttons always include "📆 วันนี้" and "🗓️ เดือนนี้"; after one
 of these cards they are "📆 วันนี้", "⏪ เมื่อวาน", "🗓️ เดือนนี้" first. The help
-card "📊 ดูยอด" lists the commands. Tests: `~/devbox/period-test.js`.
+card "📊 ดูยอด" lists the commands and has "ยอดวันนี้" / "ยอดเดือนนี้" buttons. Tests: `~/devbox/period-test.js`.
 
 ## Tags
 

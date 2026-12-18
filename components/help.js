@@ -43,6 +43,7 @@ const HELP = {
         note: "ดูเดือนอื่น: sumbynote -m 2026-10",
         buttons: [
           { label: "ยอดวันนี้", text: "วันนี้" },
+          { label: "ยอดเดือนนี้", text: "เดือนนี้" },
           { label: "ยอดรวมทั้งหมด", text: "sumall" },
           { label: "ยอดรายเดือน", text: "sumbymonth" },
           { label: "เฉลี่ยต่อวัน", text: "avgbymonth" },
@@ -132,6 +133,7 @@ const HELP = {
         note: "Another month: sumbynote -m 2026-10",
         buttons: [
           { label: "Today", text: "today" },
+          { label: "This month", text: "month" },
           { label: "Total balance", text: "sumall" },
           { label: "By month", text: "sumbymonth" },
           { label: "Daily average", text: "avgbymonth" },
