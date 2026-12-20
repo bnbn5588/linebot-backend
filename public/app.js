@@ -1595,6 +1595,7 @@
       tags = (await api("me-tags?" + q({ wallet_id: state.wallet.wallet_id }))).tags;
     } catch (e) {
       if (e instanceof AuthError || seq !== state.tagSeq) return;
+      state.tags = []; // no other wallet's tags in the editors' list
       $("tagChips").replaceChildren(el("p", "empty", "โหลดแท็กไม่สำเร็จ"));
       $("tagChips").hidden = false;
       $("tagDetail").hidden = true;
@@ -1602,7 +1603,6 @@
     }
     if (seq !== state.tagSeq) return;
     state.tags = tags;
-    $("tagOptions").replaceChildren(...tags.map((t) => { const o = el("option"); o.value = t.tag; return o; }));
     $("tagCount").textContent = tags.length ? `${tags.length} แท็ก` : "";
     if (!tags.some((t) => t.tag === state.tagSel)) state.tagSel = tags.length ? tags[0].tag : null;
     renderTagChips();
@@ -2317,6 +2317,88 @@
     });
     return { hide, refresh: () => { if (!list.hidden) render(); } };
   }
+  // ---------- tag suggestions under a "แท็ก" field (record + recurring editors)
+  // Like the note list: up to 5 tags of the wallet (most recently used
+  // first, ones only a recurring item has last); typing keeps the ones that
+  // contain the text, those that start with it first. Tap = use it.
+  const normTag = (t) => String(t || "").trim().replace(/^@/, "").toLowerCase();
+  function tagSuggest(input) {
+    const list = el("ul", "note-sug");
+    list.id = input.id + "Sug";
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    input.closest("label").after(list);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-expanded", "false");
+    let shown = [], active = -1;
+    const hide = () => {
+      list.hidden = true;
+      shown = [];
+      active = -1;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    };
+    const mark = () => {
+      [...list.children].forEach((li, i) => li.setAttribute("aria-selected", i === active ? "true" : "false"));
+      if (active >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${active}`); else input.removeAttribute("aria-activedescendant");
+    };
+    const pick = (t) => { input.value = t.tag; hide(); };
+    const render = () => {
+      const text = normTag(input.value);
+      let rows = state.tags || [];
+      if (text) {
+        rows = rows.filter((t) => t.tag.includes(text));
+        rows = [...rows.filter((t) => t.tag.startsWith(text)), ...rows.filter((t) => !t.tag.startsWith(text))];
+      }
+      shown = rows.slice(0, SUGGEST_MAX);
+      // the field already says exactly the only match: nothing to suggest
+      if (!shown.length || (shown.length === 1 && shown[0].tag === text)) return hide();
+      const year = nowLocal(state.wallet.timezone).date.slice(0, 4);
+      active = -1;
+      list.replaceChildren(...shown.map((t, i) => {
+        const li = el("li");
+        li.id = `${list.id}-${i}`;
+        li.setAttribute("role", "option");
+        const meta = !t.count ? "ยังไม่มีรายการ · มีในรายการประจำ"
+          : [`${t.count.toLocaleString("en-US")} รายการ`, t.last ? `ล่าสุด ${shortDay(t.last, year)}` : "",
+            Number(t.expense) ? `จ่ายรวม ${money(t.expense, true)}` : "", Number(t.income) ? `รับรวม ${money(t.income, true)}` : ""]
+            .filter(Boolean).join(" · ");
+        li.append(el("span", "t", `🏷️ ${t.tag}`), el("span", "m", meta));
+        li.addEventListener("pointerdown", (e) => e.preventDefault());
+        li.addEventListener("click", () => pick(t));
+        return li;
+      }));
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      mark();
+    };
+    input.addEventListener("input", render);
+    input.addEventListener("focus", render);
+    // closed like the note list: when another field gets the focus or the
+    // dialog closes (not on blur, so บันทึก / ยกเลิก never move)
+    const dialog = input.closest("dialog");
+    dialog.addEventListener("focusin", (e) => {
+      if (e.target !== input && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) hide();
+    });
+    dialog.addEventListener("close", hide);
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden || !shown.length) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        active = (active + (e.key === "ArrowDown" ? 1 : shown.length - 1 + (active < 0 ? 1 : 0))) % shown.length;
+        mark();
+      } else if (e.key === "Enter" && active >= 0) {
+        e.preventDefault();
+        pick(shown[active]);
+      } else if (e.key === "Escape") {
+        e.preventDefault(); // close the list, not the dialog
+        hide();
+      }
+    });
+    return { hide };
+  }
   function closeNotePicker() {
     if (picker.close) picker.close(); else picker.removeAttribute("open");
   }
@@ -2466,6 +2548,7 @@
     if (sel.value !== "" || !n.last_category) return;
     if ([...sel.options].some((o) => o.value === n.last_category)) sel.value = n.last_category;
   };
+  tagSuggest($("fTag"));
   const fNoteSug = noteSuggest($("fNote"), {
     kind: () => (dlg.querySelector("input[name=sign]:checked").value === "-" ? "expense" : "income"),
     onPick: (n) => useLastCategory($("fCategory"), n),
@@ -2752,6 +2835,7 @@
     $(id).addEventListener("input", () => { if (!$("rBack").hidden || ($("rStart").value === recToday() && recStartChanged())) scheduleRecBack(); });
   }
   $("rBackOn").addEventListener("change", recBackTitle);
+  tagSuggest($("rTag"));
   const rNoteSug = noteSuggest($("rNote"), {
     kind: () => (recDlg.querySelector("input[name=rSign]:checked").value === "-" ? "expense" : "income"),
     onPick: (n) => useLastCategory($("rCategory"), n),

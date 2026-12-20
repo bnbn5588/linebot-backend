@@ -211,7 +211,7 @@
         <select id="fCategory"></select>
       </label>
       <label class="field">แท็ก
-        <input id="fTag" list="tagOptions" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ, ทริปญี่ปุ่น">
+        <input id="fTag" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ, ทริปญี่ปุ่น">
       </label>
       <p class="form-error" id="formError" role="alert" hidden></p>
       <div class="actions">
@@ -240,7 +240,7 @@
         <select id="rCategory"></select>
       </label>
       <label class="field">แท็ก
-        <input id="rTag" list="tagOptions" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ">
+        <input id="rTag" maxlength="21" autocomplete="off" placeholder="ไม่ใส่ก็ได้ · เช่น รถ">
       </label>
       <label class="field">วันที่ของทุกเดือน
         <select id="rDay"></select>
@@ -275,7 +275,6 @@
     </form>
   </dialog>
 
-  <datalist id="tagOptions"></datalist>
 
   <dialog id="notePicker" class="sheet picker" aria-labelledby="npTitle">
     <div class="picker-head">

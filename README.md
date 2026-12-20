@@ -364,8 +364,11 @@ no spaces, stored lower-case (`components/tags.js`, migration
   `@name` is the tag and is removed from the note; `#` still picks the category
   (`-300 ค่าที่พัก @ทริป #ที่พัก`). The bot's record card adds
   "🏷️ @รถ · เดือนนี้ −16,500 (2 รายการ)".
-- Web: a "แท็ก" field in the record and recurring editors (suggests the wallet's
-  tags); card **แท็ก** (jump "แท็ก") with a chip per tag, newest first: this month,
+- Web: a "แท็ก" field in the record and recurring editors with a list under it
+  like the note list: up to 5 of the wallet's tags (newest first; typing filters,
+  ones that start with the text first), each with "12 รายการ · ล่าสุด 18 ธ.ค. ·
+  จ่ายรวม −25,000" (or "ยังไม่มีรายการ · มีในรายการประจำ"); tap, arrows + Enter,
+  Esc closes; card **แท็ก** (jump "แท็ก") with a chip per tag, newest first: this month,
   all time, by category, by month (12) and "ดูรายการทั้งหมดในแท็กนี้", which filters
   the record list to the tag over every month (a "🏷️ … ✕" chip clears it; CSV
   export follows it and has a "แท็ก" column).
